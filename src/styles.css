@@ -1033,3 +1033,77 @@ textarea {
     transition: none;
   }
 }
+.settings-page {
+  display: grid;
+  gap: 1rem;
+}
+
+.settings-card {
+  display: grid;
+  gap: 1rem;
+  padding: 1.1rem;
+  border: 1px solid #d6e4db;
+  border-radius: 1rem;
+  background: #fff;
+}
+
+.settings-card--danger {
+  border-color: #e7a9a4;
+}
+
+.settings-label,
+.settings-card h3,
+.settings-details dt {
+  margin: 0;
+  font-weight: 700;
+}
+
+.settings-code {
+  display: inline-block;
+  margin: 0.45rem 0 0;
+  padding: 0.45rem 0.8rem;
+  border-radius: 0.65rem;
+  background: #edf4ef;
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.settings-help,
+.settings-card--danger p {
+  margin: 0.45rem 0 0;
+  color: #587266;
+}
+
+.settings-details,
+.settings-details dd {
+  margin: 0;
+}
+
+.settings-details > div {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.settings-error {
+  margin: 0;
+  padding: 0.8rem;
+  border-radius: 0.75rem;
+  background: #fef3f2;
+  color: #b42318;
+}
+
+.button--danger {
+  min-height: 44px;
+  border: 1px solid #b42318;
+  background: #b42318;
+  color: #fff;
+}
+
+.button--danger:disabled {
+  opacity: 0.55;
+}
+
+.settings-reset-dialog {
+  border-top: 4px solid #b42318;
+}

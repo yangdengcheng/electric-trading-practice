@@ -7,13 +7,12 @@ import ExamPage from './pages/ExamPage'
 import ExamResultPage from './pages/ExamResultPage'
 import ExamSetupPage from './pages/ExamSetupPage'
 import WrongAnswersPage from './pages/WrongAnswersPage'
+import SettingsPage from './pages/SettingsPage'
 import { StudyProvider } from './state/StudyProvider'
 
 interface AppProps {
   repository?: StudyRepository
 }
-
-const placeholders = { settings: '设置' }
 
 export default function App({ repository }: AppProps) {
   return (
@@ -33,7 +32,7 @@ export default function App({ repository }: AppProps) {
             path="/wrong-answers"
             element={<WrongAnswersPage />}
           />
-          <Route path="/settings" element={<PlaceholderPage title={placeholders.settings} />} />
+          <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>}
       </AppShell>
@@ -50,16 +49,6 @@ function NotFoundPage() {
       <Link className="button button--secondary" to="/">
         返回首页
       </Link>
-    </section>
-  )
-}
-
-function PlaceholderPage({ title }: { title: string }) {
-  return (
-    <section className="placeholder-page">
-      <p>功能建设中</p>
-      <h2>{title}</h2>
-      <p>此页面将在后续任务中接入正式功能。</p>
     </section>
   )
 }
