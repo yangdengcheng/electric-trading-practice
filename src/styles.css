@@ -320,6 +320,18 @@ textarea {
   text-decoration: none;
 }
 
+.bottom-nav [role="link"] {
+  display: inline-flex;
+  min-width: 44px;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.75rem;
+  color: #98a69f;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
 .bottom-nav a.active {
   color: #1f6848;
   background: #e3f1e8;
@@ -633,6 +645,22 @@ textarea {
   color: #7b312b;
   background: #fff4f2;
   font-weight: 700;
+}
+
+.practice-cloud-error {
+  display: grid;
+  gap: 0.2rem;
+  border: 1px solid #e4aaa4;
+  border-radius: 0.75rem;
+  padding: 0.75rem 0.85rem;
+  color: #7b312b;
+  background: #fff4f2;
+  overflow-wrap: anywhere;
+}
+
+.navigation-link--disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .practice-actions {

@@ -15,6 +15,9 @@ describe('decodeStudyState', () => {
     expect(decoded.questionProgress.q1?.lastWrongAnswer).not.toBe(
       input.questionProgress.q1?.lastWrongAnswer,
     )
+    expect(decoded.questionProgress.q1?.lastPracticeAnswer).not.toBe(
+      input.questionProgress.q1?.lastPracticeAnswer,
+    )
     expect(decoded.examDrafts.draft?.answers.q1).not.toBe(
       input.examDrafts.draft?.answers.q1,
     )
@@ -89,6 +92,20 @@ describe('decodeStudyState', () => {
       },
     ],
     [
+      'a malformed lastPracticeAnswer',
+      {
+        ...validState(),
+        questionProgress: { q1: { ...validState().questionProgress.q1, lastPracticeAnswer: 'B' } },
+      },
+    ],
+    [
+      'a malformed lastPracticeCorrect',
+      {
+        ...validState(),
+        questionProgress: { q1: { ...validState().questionProgress.q1, lastPracticeCorrect: 'false' } },
+      },
+    ],
+    [
       'a malformed draft answer',
       {
         ...validState(),
@@ -137,6 +154,8 @@ function validState(): StudyState {
         lastAnswer: ['B'],
         lastWrongAnswer: ['B'],
         lastCorrect: false,
+        lastPracticeAnswer: ['B'],
+        lastPracticeCorrect: false,
         isWrong: true,
         correctStreak: 0,
         updatedAt: timestamp,

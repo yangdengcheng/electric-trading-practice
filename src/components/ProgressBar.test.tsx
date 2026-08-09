@@ -13,3 +13,12 @@ test('announces one-based practice progress', () => {
   expect(progress).toHaveAttribute('aria-valuenow', '3')
   expect(screen.getByText('3 / 10')).toBeInTheDocument()
 })
+
+test('uses a valid zero range when there are no questions', () => {
+  render(<ProgressBar current={0} total={0} />)
+
+  const progress = screen.getByRole('progressbar', { name: '练习进度：暂无题目' })
+  expect(progress).toHaveAttribute('aria-valuemin', '0')
+  expect(progress).toHaveAttribute('aria-valuemax', '0')
+  expect(progress).toHaveAttribute('aria-valuenow', '0')
+})

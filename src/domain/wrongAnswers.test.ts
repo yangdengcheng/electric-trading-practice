@@ -15,10 +15,29 @@ describe('recordAttempt', () => {
       lastAnswer: ['B'],
       lastWrongAnswer: ['B'],
       lastCorrect: false,
+      lastPracticeAnswer: ['B'],
+      lastPracticeCorrect: false,
       isWrong: true,
       correctStreak: 0,
       updatedAt: now,
     })
+  })
+
+  test('leaves practice-specific history empty after an exam-only attempt', () => {
+    const result = recordAttempt(undefined, ['A'], true, 'exam', now)
+
+    expect(result.lastPracticeAnswer).toBeNull()
+    expect(result.lastPracticeCorrect).toBeNull()
+  })
+
+  test('retains and clones practice-specific history through later non-practice attempts', () => {
+    const practiced = recordAttempt(undefined, ['B'], false, 'practice', now)
+    const result = recordAttempt(practiced, ['A'], true, 'wrong-book', later)
+
+    expect(result.lastAnswer).toEqual(['A'])
+    expect(result.lastPracticeAnswer).toEqual(['B'])
+    expect(result.lastPracticeCorrect).toBe(false)
+    expect(result.lastPracticeAnswer).not.toBe(practiced.lastPracticeAnswer)
   })
 
   test('retains the wrong answer after a correct wrong-book attempt', () => {
@@ -121,6 +140,8 @@ function wrongProgress(): QuestionProgress {
     lastAnswer: ['B'],
     lastWrongAnswer: ['B'],
     lastCorrect: false,
+    lastPracticeAnswer: ['B'],
+    lastPracticeCorrect: false,
     isWrong: true,
     correctStreak: 0,
     updatedAt: '2026-08-08T00:00:00.000Z',

@@ -21,6 +21,8 @@ export interface QuestionProgress {
   lastAnswer: string[]
   lastWrongAnswer: string[] | null
   lastCorrect: boolean
+  lastPracticeAnswer: string[] | null
+  lastPracticeCorrect: boolean | null
   isWrong: boolean
   correctStreak: number
   updatedAt: string

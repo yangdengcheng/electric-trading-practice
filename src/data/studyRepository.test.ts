@@ -263,6 +263,8 @@ function progress(updatedAt: string) {
     lastAnswer: ['B'],
     lastWrongAnswer: ['B'],
     lastCorrect: false,
+    lastPracticeAnswer: ['B'],
+    lastPracticeCorrect: false,
     isWrong: true,
     correctStreak: 0,
     updatedAt,

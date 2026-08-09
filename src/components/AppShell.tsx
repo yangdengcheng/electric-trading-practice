@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
+import { useStudy } from '../state/StudyProvider'
 
 interface AppShellProps {
   children: ReactNode
@@ -15,11 +16,24 @@ const navItems = [
 
 export default function AppShell({ children }: AppShellProps) {
   const { pathname } = useLocation()
+  const { saving } = useStudy()
   const mainRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
     mainRef.current?.focus({ preventScroll: true })
   }, [pathname])
+
+  useEffect(() => {
+    if (!saving) {
+      return
+    }
+    const preventUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', preventUnload)
+    return () => window.removeEventListener('beforeunload', preventUnload)
+  }, [saving])
 
   return (
     <div className="app-shell">
@@ -48,14 +62,20 @@ export default function AppShell({ children }: AppShellProps) {
 
       <nav className="bottom-nav" aria-label="主要导航">
         {navItems.map((item) => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            end={item.end}
-            className={({ isActive }) => (isActive ? 'active' : undefined)}
-          >
-            {item.label}
-          </NavLink>
+          saving ? (
+            <span key={item.to} role="link" aria-disabled="true" aria-label={item.label}>
+              {item.label}
+            </span>
+          ) : (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              className={({ isActive }) => (isActive ? 'active' : undefined)}
+            >
+              {item.label}
+            </NavLink>
+          )
         ))}
       </nav>
     </div>

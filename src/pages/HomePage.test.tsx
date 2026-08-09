@@ -106,7 +106,7 @@ describe('cloud-backed home page', () => {
     const state = createEmptyState('2026-08-09T10:00:00.000Z')
     state.practiceByPaper['3'] = {
       paper: 3,
-      questionIds: ['3-single-1'],
+      questionIds: Array.from({ length: 100 }, (_, index) => `q${index + 1}`),
       currentQuestionIndex: 41,
       updatedAt: '2026-08-09T10:30:00.000Z',
     }
@@ -116,6 +116,23 @@ describe('cloud-backed home page', () => {
     expect(
       await screen.findByRole('link', { name: '继续第 3 套 · 第 42 题' }),
     ).toHaveAttribute('href', '/practice/3')
+  })
+
+  test('labels a one-past-the-end practice cursor as completed', async () => {
+    const state = createEmptyState('2026-08-09T10:00:00.000Z')
+    state.practiceByPaper['3'] = {
+      paper: 3,
+      questionIds: ['q1', 'q2'],
+      currentQuestionIndex: 2,
+      updatedAt: '2026-08-09T10:30:00.000Z',
+    }
+
+    renderHome(createFakeRepository(loaded(state)))
+
+    expect(
+      await screen.findByRole('link', { name: '查看第 3 套完成情况' }),
+    ).toHaveAttribute('href', '/practice/3')
+    expect(screen.queryByText(/第 3 题/)).not.toBeInTheDocument()
   })
 
   test('prefers a newer exam draft over an older practice cursor', async () => {
@@ -158,6 +175,8 @@ describe('cloud-backed home page', () => {
       lastAnswer: ['A'],
       lastWrongAnswer: ['B'],
       lastCorrect: true,
+      lastPracticeAnswer: ['A'],
+      lastPracticeCorrect: true,
       isWrong: false,
       correctStreak: 1,
       updatedAt: '2026-08-09T10:10:00.000Z',
@@ -168,6 +187,8 @@ describe('cloud-backed home page', () => {
       lastAnswer: ['C'],
       lastWrongAnswer: ['C'],
       lastCorrect: false,
+      lastPracticeAnswer: ['C'],
+      lastPracticeCorrect: false,
       isWrong: true,
       correctStreak: 0,
       updatedAt: '2026-08-09T10:20:00.000Z',

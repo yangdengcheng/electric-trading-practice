@@ -248,6 +248,8 @@ function progress(
     lastAnswer,
     lastWrongAnswer,
     lastCorrect: false,
+    lastPracticeAnswer: [...lastAnswer],
+    lastPracticeCorrect: false,
     isWrong: true,
     correctStreak: 0,
     updatedAt,

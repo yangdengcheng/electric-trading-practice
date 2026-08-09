@@ -118,6 +118,13 @@ function getContinueAction(state: StudyState): ContinueAction {
 }
 
 function practiceAction(cursor: PracticeCursor): ContinueAction {
+  if (cursor.currentQuestionIndex >= cursor.questionIds.length) {
+    return {
+      label: `查看第 ${cursor.paper} 套完成情况`,
+      to: `/practice/${cursor.paper}`,
+      eyebrow: `第 ${cursor.paper} 套已完成`,
+    }
+  }
   return {
     label: `继续第 ${cursor.paper} 套 · 第 ${cursor.currentQuestionIndex + 1} 题`,
     to: `/practice/${cursor.paper}`,

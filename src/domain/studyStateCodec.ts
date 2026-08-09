@@ -71,6 +71,8 @@ function decodeQuestionProgress(value: unknown, path: string): QuestionProgress 
       'lastAnswer',
       'lastWrongAnswer',
       'lastCorrect',
+      'lastPracticeAnswer',
+      'lastPracticeCorrect',
       'isWrong',
       'correctStreak',
       'updatedAt',
@@ -87,6 +89,14 @@ function decodeQuestionProgress(value: unknown, path: string): QuestionProgress 
         ? null
         : decodeStringArray(progress.lastWrongAnswer, `${path}.lastWrongAnswer`),
     lastCorrect: decodeBoolean(progress.lastCorrect, `${path}.lastCorrect`),
+    lastPracticeAnswer:
+      progress.lastPracticeAnswer === null
+        ? null
+        : decodeStringArray(progress.lastPracticeAnswer, `${path}.lastPracticeAnswer`),
+    lastPracticeCorrect:
+      progress.lastPracticeCorrect === null
+        ? null
+        : decodeBoolean(progress.lastPracticeCorrect, `${path}.lastPracticeCorrect`),
     isWrong: decodeBoolean(progress.isWrong, `${path}.isWrong`),
     correctStreak: decodeCounter(progress.correctStreak, `${path}.correctStreak`),
     updatedAt: decodeTimestamp(progress.updatedAt, `${path}.updatedAt`),

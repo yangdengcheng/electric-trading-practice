@@ -1,15 +1,29 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, test, vi } from 'vitest'
 import App from './App'
+import { resetQuestionBankForTests } from './data/questionBank'
 import type { StudyRepository } from './data/studyRepository'
 import { createEmptyState } from './domain/state'
+import type { Question } from './domain/types'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  resetQuestionBankForTests()
+})
 
-function createRepository(): StudyRepository {
-  const state = createEmptyState('2026-08-09T10:00:00.000Z')
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return { promise, resolve, reject }
+}
+
+function createRepository(state = createEmptyState('2026-08-09T10:00:00.000Z')): StudyRepository {
   return {
     load: vi.fn().mockResolvedValue({ state, version: 1 }),
     save: vi.fn(async (_current, next) => ({ state: next, version: 2 })),
@@ -61,6 +75,80 @@ test('routes practice URLs to the real paper-practice page', () => {
   )
 
   expect(screen.getByRole('heading', { name: '套卷不存在' })).toBeInTheDocument()
+})
+
+test('shows a completed practice cursor as completed on the integrated home route', async () => {
+  const state = createEmptyState('2026-08-09T10:00:00.000Z')
+  state.practiceByPaper['3'] = {
+    paper: 3,
+    questionIds: ['q1'],
+    currentQuestionIndex: 1,
+    updatedAt: state.updatedAt,
+  }
+
+  render(
+    <MemoryRouter>
+      <App repository={createRepository(state)} />
+    </MemoryRouter>,
+  )
+
+  expect(
+    await screen.findByRole('link', { name: '查看第 3 套完成情况' }),
+  ).toHaveAttribute('href', '/practice/3')
+})
+
+test('blocks practice and global navigation while an answer save is pending', async () => {
+  const user = userEvent.setup()
+  const pendingSave = deferred<Awaited<ReturnType<StudyRepository['save']>>>()
+  const repository = createRepository()
+  vi.mocked(repository.save)
+    .mockReturnValueOnce(pendingSave.promise)
+    .mockImplementationOnce(async (_current, next) => ({ state: next, version: 2 }))
+  const question: Question = {
+    id: 'q1',
+    paper: 1,
+    type: 'single',
+    number: 1,
+    stem: '保存导航测试题',
+    options: [
+      { key: 'A', text: '答案 A' },
+      { key: 'B', text: '答案 B' },
+    ],
+    answer: ['A'],
+  }
+  resetQuestionBankForTests(
+    vi.fn().mockResolvedValue({ ok: true, json: vi.fn().mockResolvedValue([question]) }),
+  )
+
+  render(
+    <MemoryRouter initialEntries={['/practice/1']}>
+      <App repository={repository} />
+    </MemoryRouter>,
+  )
+
+  await user.click(await screen.findByRole('radio', { name: /A.*答案 A/ }))
+  await user.click(screen.getByRole('button', { name: '确认答案' }))
+  await waitFor(() => expect(repository.save).toHaveBeenCalledOnce())
+
+  expect(screen.getByRole('combobox', { name: '切换套卷' })).toBeDisabled()
+  const globalHome = screen.getByRole('link', { name: '首页' })
+  expect(globalHome).toHaveAttribute('aria-disabled', 'true')
+  const pageHome = screen.getByRole('link', { name: '返回首页' })
+  expect(pageHome).toHaveAttribute('aria-disabled', 'true')
+  await user.click(pageHome)
+  expect(screen.getByRole('heading', { name: '保存导航测试题' })).toBeInTheDocument()
+
+  const beforeUnload = new Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(beforeUnload)
+  expect(beforeUnload.defaultPrevented).toBe(true)
+
+  await act(async () => pendingSave.reject(new Error('导航测试保存失败')))
+  expect(await screen.findByText('导航测试保存失败')).toBeInTheDocument()
+  expect(screen.getByRole('radio', { name: /A.*答案 A/ })).toBeChecked()
+  expect(screen.getByRole('button', { name: '重新保存' })).toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: '重新保存' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('回答正确')
 })
 
 test('turns missing production configuration into a recovery view', async () => {

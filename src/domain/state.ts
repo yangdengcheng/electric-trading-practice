@@ -262,6 +262,8 @@ function cloneQuestionProgress(value: QuestionProgress): QuestionProgress {
     ...value,
     lastAnswer: [...value.lastAnswer],
     lastWrongAnswer: value.lastWrongAnswer === null ? null : [...value.lastWrongAnswer],
+    lastPracticeAnswer:
+      value.lastPracticeAnswer === null ? null : [...value.lastPracticeAnswer],
   }
 }
 

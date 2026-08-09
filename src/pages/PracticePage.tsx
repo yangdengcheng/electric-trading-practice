@@ -27,7 +27,7 @@ export default function PracticePage() {
 
 function PaperPractice({ paper }: { paper: number }) {
   const navigate = useNavigate()
-  const { loaded, error, state, reload, update } = useStudy()
+  const { loaded, saving, error, state, reload, update } = useStudy()
   const [questions, setQuestions] = useState<Question[] | null>(null)
   const [questionError, setQuestionError] = useState<Error | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -95,8 +95,16 @@ function PaperPractice({ paper }: { paper: number }) {
     )
   }
   if (questions === null || visibleIndex === null) {
-    return <LoadingView message="正在加载第本套题目…" />
+    return <LoadingView message="正在加载本套题目…" />
   }
+
+  const navigationLocked = submitting || saving
+  const cloudErrorBanner = error === null ? null : (
+    <div className="practice-cloud-error" role="alert">
+      <strong>云端同步未完成</strong>
+      <span>{error.message}</span>
+    </div>
+  )
 
   const paperHeader = (
     <header className="practice-header">
@@ -109,6 +117,7 @@ function PaperPractice({ paper }: { paper: number }) {
         <select
           aria-label="切换套卷"
           value={paper}
+          disabled={navigationLocked}
           onChange={(event) => navigate(`/practice/${event.target.value}`)}
         >
           {Array.from({ length: 10 }, (_, index) => index + 1).map((value) => (
@@ -123,6 +132,7 @@ function PaperPractice({ paper }: { paper: number }) {
     return (
       <div className="practice-page">
         {paperHeader}
+        {cloudErrorBanner}
         <section className="practice-complete">
           <p>已完成 {questions.length} 题</p>
           <h2>本套练习已完成</h2>
@@ -135,7 +145,7 @@ function PaperPractice({ paper }: { paper: number }) {
             >
               查看上一题
             </button>
-            <Link className="button button--primary" to="/">返回首页</Link>
+            <PracticeHomeLink disabled={navigationLocked} button />
           </div>
         </section>
       </div>
@@ -144,10 +154,24 @@ function PaperPractice({ paper }: { paper: number }) {
 
   const question = questions[visibleIndex]!
   const progress = state.questionProgress[question.id]
+  const cursor = state.practiceByPaper[String(paper)]
+  const practiceHistory =
+    cursor?.questionIds[visibleIndex] === question.id &&
+    visibleIndex < cursor.currentQuestionIndex &&
+    hasPracticeSnapshot(progress)
+      ? {
+          selected: progress.lastPracticeAnswer,
+          correct: progress.lastPracticeCorrect,
+        }
+      : undefined
   const localResult = localResults[question.id]
-  const selected = localResult?.selected ?? progress?.lastAnswer ?? draftAnswers[question.id] ?? []
-  const result = localResult ?? (progress === undefined ? undefined : { correct: progress.lastCorrect })
-  const locked = progress !== undefined || localResult !== undefined || submitting
+  const selected =
+    localResult?.selected ??
+    practiceHistory?.selected ??
+    draftAnswers[question.id] ??
+    []
+  const result = localResult ?? practiceHistory
+  const locked = practiceHistory !== undefined || localResult !== undefined || submitting
   const nextIndex = Math.min(visibleIndex + 1, questions.length)
 
   const submitAnswer = async () => {
@@ -200,6 +224,7 @@ function PaperPractice({ paper }: { paper: number }) {
   return (
     <div className="practice-page">
       {paperHeader}
+      {cloudErrorBanner}
       <ProgressBar current={visibleIndex + 1} total={questions.length} />
       <QuestionCard
         question={question}
@@ -220,7 +245,7 @@ function PaperPractice({ paper }: { paper: number }) {
         <button
           className="button button--secondary"
           type="button"
-          disabled={visibleIndex === 0 || submitting}
+          disabled={visibleIndex === 0 || navigationLocked}
           onClick={() => {
             setSaveError(null)
             setVisibleIndex((index) => Math.max(0, (index ?? 1) - 1))
@@ -252,7 +277,7 @@ function PaperPractice({ paper }: { paper: number }) {
         )}
       </div>
 
-      <Link className="practice-home-link" to="/">返回首页</Link>
+      <PracticeHomeLink disabled={navigationLocked} />
     </div>
   )
 }
@@ -268,6 +293,18 @@ function InvalidPaperView() {
   )
 }
 
+function PracticeHomeLink({ disabled, button = false }: { disabled: boolean; button?: boolean }) {
+  const className = button ? 'button button--primary' : 'practice-home-link'
+  if (disabled) {
+    return (
+      <span className={`${className} navigation-link--disabled`} role="link" aria-disabled="true">
+        返回首页
+      </span>
+    )
+  }
+  return <Link className={className} to="/">返回首页</Link>
+}
+
 function parsePaperId(paperId: string | undefined): number | null {
   if (paperId === undefined || !/^(?:[1-9]|10)$/.test(paperId)) {
     return null
@@ -277,4 +314,17 @@ function parsePaperId(paperId: string | undefined): number | null {
 
 function asError(reason: unknown): Error {
   return reason instanceof Error ? reason : new Error(String(reason))
+}
+
+function hasPracticeSnapshot(
+  progress: ReturnType<typeof recordAttempt> | undefined,
+): progress is ReturnType<typeof recordAttempt> & {
+  lastPracticeAnswer: string[]
+  lastPracticeCorrect: boolean
+} {
+  return (
+    progress !== undefined &&
+    progress.lastPracticeAnswer !== null &&
+    progress.lastPracticeCorrect !== null
+  )
 }

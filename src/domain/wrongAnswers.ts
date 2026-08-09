@@ -8,6 +8,8 @@ const initialProgress = (): QuestionProgress => ({
   lastAnswer: [],
   lastWrongAnswer: null,
   lastCorrect: false,
+  lastPracticeAnswer: null,
+  lastPracticeCorrect: null,
   isWrong: false,
   correctStreak: 0,
   updatedAt: '',
@@ -29,6 +31,14 @@ export function recordAttempt(
     lastWrongAnswer:
       previous.lastWrongAnswer === null ? null : [...previous.lastWrongAnswer],
     lastCorrect: correct,
+    lastPracticeAnswer:
+      source === 'practice'
+        ? [...selected]
+        : previous.lastPracticeAnswer === null
+          ? null
+          : [...previous.lastPracticeAnswer],
+    lastPracticeCorrect:
+      source === 'practice' ? correct : previous.lastPracticeCorrect,
     updatedAt: now,
   }
 

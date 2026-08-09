@@ -6,6 +6,7 @@ import { resetQuestionBankForTests } from '../data/questionBank'
 import type { LoadedState, StudyRepository } from '../data/studyRepository'
 import { createEmptyState } from '../domain/state'
 import type { Question, StudyState } from '../domain/types'
+import { recordAttempt } from '../domain/wrongAnswers'
 import { StudyProvider } from '../state/StudyProvider'
 import PracticePage from './PracticePage'
 
@@ -115,6 +116,18 @@ describe('paper routing and loading', () => {
     expect(await screen.findByRole('heading', { name: '第一题题干' })).toBeInTheDocument()
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
+
+  test('uses the correct paper-loading message while the question bank is pending', async () => {
+    const pending = deferred<{ ok: boolean; json: () => Promise<Question[]> }>()
+    resetQuestionBankForTests(vi.fn().mockReturnValue(pending.promise))
+    renderPractice('/practice/1', createRepository())
+
+    expect(await screen.findByText('正在加载本套题目…')).toBeInTheDocument()
+
+    await act(async () => {
+      pending.resolve({ ok: true, json: async () => questions })
+    })
+  })
 })
 
 test('resumes at the one-based question indicated by the cloud cursor', async () => {
@@ -131,6 +144,61 @@ test('resumes at the one-based question indicated by the cloud cursor', async ()
 
   expect(await screen.findByRole('heading', { name: '第二题题干' })).toBeInTheDocument()
   expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2')
+})
+
+test('keeps an exam-only current question interactive without revealing its global answer', async () => {
+  supplyQuestions()
+  const state = createEmptyState('2026-08-09T10:00:00.000Z')
+  state.practiceByPaper['1'] = {
+    paper: 1,
+    questionIds: ['q1', 'q2'],
+    currentQuestionIndex: 0,
+    updatedAt: state.updatedAt,
+  }
+  state.questionProgress.q1 = recordAttempt(
+    undefined,
+    ['B'],
+    false,
+    'exam',
+    state.updatedAt,
+  )
+
+  renderPractice('/practice/1', createRepository(state))
+
+  const answer = await screen.findByRole('radio', { name: /B.*第一题错误项/ })
+  expect(answer).toBeEnabled()
+  expect(answer).not.toBeChecked()
+  expect(screen.getByRole('button', { name: '确认答案' })).toBeDisabled()
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+})
+
+test('shows the practice snapshot for submitted history after a later exam changes global progress', async () => {
+  const user = userEvent.setup()
+  supplyQuestions()
+  const state = createEmptyState('2026-08-09T10:00:00.000Z')
+  state.practiceByPaper['1'] = {
+    paper: 1,
+    questionIds: ['q1', 'q2'],
+    currentQuestionIndex: 1,
+    updatedAt: state.updatedAt,
+  }
+  const practiced = recordAttempt(undefined, ['A'], true, 'practice', state.updatedAt)
+  state.questionProgress.q1 = recordAttempt(
+    practiced,
+    ['B'],
+    false,
+    'exam',
+    '2026-08-09T10:05:00.000Z',
+  )
+
+  renderPractice('/practice/1', createRepository(state))
+  await screen.findByRole('heading', { name: '第二题题干' })
+  await user.click(screen.getByRole('button', { name: '上一题' }))
+
+  expect(screen.getByRole('radio', { name: /A.*第一题正确项/ })).toBeChecked()
+  expect(screen.getByRole('radio', { name: /A.*第一题正确项/ })).toBeDisabled()
+  expect(screen.getByRole('status')).toHaveTextContent('回答正确')
+  expect(screen.getByRole('status')).toHaveTextContent('你的选择：A')
 })
 
 test('keeps confirmation disabled without an answer and reveals the result only after save succeeds', async () => {
@@ -173,9 +241,7 @@ test('retains the selected answer after a rejected save and retries without an u
   await user.click(answer)
   await user.click(screen.getByRole('button', { name: '确认答案' }))
 
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    '本题保存失败，请检查网络后重试。',
-  )
+  expect(await screen.findByText('本题保存失败，请检查网络后重试。')).toBeInTheDocument()
   expect(answer).toBeChecked()
   expect(screen.getByRole('heading', { name: '第一题题干' })).toBeInTheDocument()
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
