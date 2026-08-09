@@ -1,3 +1,4 @@
+import type { Ref } from 'react'
 import type { Question } from '../domain/types'
 
 export interface QuestionResult {
@@ -10,6 +11,7 @@ interface QuestionCardProps {
   locked: boolean
   onChange: (answer: string[]) => void
   result?: QuestionResult
+  headingRef?: Ref<HTMLHeadingElement>
 }
 
 const typeLabels: Record<Question['type'], string> = {
@@ -24,6 +26,7 @@ export default function QuestionCard({
   locked,
   onChange,
   result,
+  headingRef,
 }: QuestionCardProps) {
   const multiple = question.type === 'multiple'
 
@@ -49,7 +52,13 @@ export default function QuestionCard({
         <span>{typeLabels[question.type]}</span>
         <span>第 {question.number} 题</span>
       </div>
-      <h2 id={`question-${question.id}`}>{question.stem}</h2>
+      <h2
+        id={`question-${question.id}`}
+        ref={headingRef}
+        tabIndex={headingRef === undefined ? undefined : -1}
+      >
+        {question.stem}
+      </h2>
 
       <fieldset className="question-options" disabled={locked}>
         <legend className="visually-hidden">请选择答案</legend>

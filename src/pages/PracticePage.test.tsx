@@ -60,11 +60,13 @@ function loaded(state: StudyState, version = 1): LoadedState {
 }
 
 function createRepository(state = createEmptyState('2026-08-09T10:00:00.000Z')): StudyRepository {
-  return {
+  const repo: StudyRepository = {
     load: vi.fn().mockResolvedValue(loaded(state)),
     save: vi.fn(async (_current, next) => loaded(next, 2)),
+    mutate: vi.fn((current, recipe) => repo.save(current, recipe(current.state))),
     reset: vi.fn().mockResolvedValue(loaded(state, 2)),
   }
+  return repo
 }
 
 function supplyQuestions(bank = questions) {

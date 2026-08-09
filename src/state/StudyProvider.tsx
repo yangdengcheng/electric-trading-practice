@@ -14,6 +14,8 @@ import {
   type StudyRepository,
 } from '../data/studyRepository'
 import type { StudyState } from '../domain/types'
+import { clearAllExamDrafts } from './examDraftStore'
+import { clearAllPracticeDrafts } from './practiceDraftStore'
 
 export interface StudyContextValue {
   loaded: boolean
@@ -163,12 +165,17 @@ export function StudyProvider({ children, repository }: StudyProviderProps) {
 
   const update = useCallback(
     (recipe: (current: StudyState) => StudyState) =>
-      enqueueMutation((repo, current) => repo.save(current, recipe(current.state))),
+      enqueueMutation((repo, current) => repo.mutate(current, recipe)),
     [enqueueMutation],
   )
 
   const reset = useCallback(
-    () => enqueueMutation((repo) => repo.reset()),
+    () => enqueueMutation(async (repo) => {
+      const next = await repo.reset()
+      clearAllExamDrafts()
+      clearAllPracticeDrafts()
+      return next
+    }),
     [enqueueMutation],
   )
 

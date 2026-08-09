@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import {
+  clearAllPracticeDrafts,
   clearPracticeDraft,
   getPracticeDraft,
   markPracticeDraftFailed,
@@ -45,5 +46,15 @@ describe('practiceDraftStore', () => {
 
     expect(listener).toHaveBeenCalledTimes(2)
     expect(getPracticeDraft(1, 'q1')).toBeUndefined()
+  })
+
+  test('clears every practice draft through the production lifecycle API', () => {
+    setPracticeDraftSelection(1, 'q1', ['A'])
+    setPracticeDraftSelection(2, 'q2', ['B'])
+
+    clearAllPracticeDrafts()
+
+    expect(getPracticeDraft(1, 'q1')).toBeUndefined()
+    expect(getPracticeDraft(2, 'q2')).toBeUndefined()
   })
 })

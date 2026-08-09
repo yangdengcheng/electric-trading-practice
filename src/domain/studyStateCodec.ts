@@ -123,20 +123,80 @@ function decodeQuestionProgress(value: unknown, path: string): QuestionProgress 
 
 function decodeExamDraft(value: unknown, path: string): ExamDraft {
   const draft = requirePlainObject(value, path)
+  const hasAnswerMutations = Object.prototype.hasOwnProperty.call(draft, 'answerMutations')
   requireExactKeys(
     draft,
-    ['id', 'paper', 'questionIds', 'answers', 'startedAt', 'updatedAt'],
+    hasAnswerMutations
+      ? ['id', 'paper', 'questionIds', 'answers', 'answerMutations', 'startedAt', 'updatedAt']
+      : ['id', 'paper', 'questionIds', 'answers', 'startedAt', 'updatedAt'],
     path,
   )
+
+  const questionIds = decodeStringArray(draft.questionIds, `${path}.questionIds`)
+  if (new Set(questionIds).size !== questionIds.length) {
+    invalid(`${path}.questionIds`, 'expected unique question ids')
+  }
+  const questionIdSet = new Set(questionIds)
+  const answers = decodeRecord(draft.answers, `${path}.answers`, decodeStringArray)
+  const updatedAt = decodeTimestamp(draft.updatedAt, `${path}.updatedAt`)
+  const answerMutations = hasAnswerMutations
+    ? decodeRecord(draft.answerMutations, `${path}.answerMutations`, decodeExamAnswerMutation)
+    : legacyAnswerMutations(answers, updatedAt)
+  const effectiveUpdatedAt = Object.values(answerMutations).reduce(
+    (latest, mutation) => Date.parse(mutation.updatedAt) > Date.parse(latest)
+      ? mutation.updatedAt
+      : latest,
+    updatedAt,
+  )
+
+  for (const questionId of Object.keys(answerMutations)) {
+    if (!questionIdSet.has(questionId)) {
+      invalid(`${path}.answerMutations.${questionId}`, 'question is not part of this draft')
+    }
+  }
+  for (const questionId of Object.keys(answers)) {
+    if (!questionIdSet.has(questionId)) {
+      invalid(`${path}.answers.${questionId}`, 'question is not part of this draft')
+    }
+    if (!Object.prototype.hasOwnProperty.call(answerMutations, questionId)) {
+      invalid(`${path}.answers.${questionId}`, 'missing answer mutation metadata')
+    }
+  }
 
   return {
     id: decodeString(draft.id, `${path}.id`),
     paper: decodePaper(draft.paper, `${path}.paper`),
-    questionIds: decodeStringArray(draft.questionIds, `${path}.questionIds`),
-    answers: decodeRecord(draft.answers, `${path}.answers`, decodeStringArray),
+    questionIds,
+    answers,
+    answerMutations,
     startedAt: decodeTimestamp(draft.startedAt, `${path}.startedAt`),
-    updatedAt: decodeTimestamp(draft.updatedAt, `${path}.updatedAt`),
+    updatedAt: effectiveUpdatedAt,
   }
+}
+
+function decodeExamAnswerMutation(value: unknown, path: string) {
+  const mutation = requirePlainObject(value, path)
+  requireExactKeys(mutation, ['updatedAt', 'token'], path)
+  const token = decodeString(mutation.token, `${path}.token`)
+  if (token.length === 0) invalid(`${path}.token`, 'expected a nonempty string')
+  return {
+    updatedAt: decodeTimestamp(mutation.updatedAt, `${path}.updatedAt`),
+    token,
+  }
+}
+
+function legacyAnswerMutations(
+  answers: Record<string, string[]>,
+  updatedAt: string,
+): Record<string, { updatedAt: string; token: string }> {
+  const mutations = createSafeRecord<{ updatedAt: string; token: string }>()
+  for (const questionId of Object.keys(answers)) {
+    mutations[questionId] = {
+      updatedAt,
+      token: `legacy:${questionId}:${updatedAt}`,
+    }
+  }
+  return mutations
 }
 
 function decodeExamResult(value: unknown, path: string): ExamResult {

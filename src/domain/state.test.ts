@@ -219,6 +219,93 @@ describe('mergeStudyStatesFromBase', () => {
 
     expect(mergeStudyStatesFromBase(base, local, remote).examDrafts).toEqual({})
   })
+
+  test('merges independent question mutations within the same draft instance', () => {
+    const baseDraft = draftWithAnswers('shared', early, { q1: ['A'], q2: ['A'] })
+    const localDraft = draftWithAnswers('shared', middle, { q1: ['B'], q2: ['A'] }, {
+      q1: mutation(middle, 'local-q1'), q2: mutation(early, 'base-q2'),
+    })
+    const remoteDraft = draftWithAnswers('shared', late, { q1: ['A'], q2: ['B'] }, {
+      q1: mutation(early, 'base-q1'), q2: mutation(late, 'remote-q2'),
+    })
+
+    const merged = mergeStudyStatesFromBase(
+      state({ examDrafts: { '1': baseDraft } }),
+      state({ examDrafts: { '1': localDraft }, updatedAt: middle }),
+      state({ examDrafts: { '1': remoteDraft }, updatedAt: late }),
+    ).examDrafts['1']!
+
+    expect(merged.answers).toEqual({ q1: ['B'], q2: ['B'] })
+    expect(merged.answerMutations).toMatchObject({
+      q1: { token: 'local-q1' },
+      q2: { token: 'remote-q2' },
+    })
+    expect(merged.updatedAt).toBe(late)
+  })
+
+  test('uses mutation timestamp then token as a deterministic same-question tie-break', () => {
+    const baseDraft = draftWithAnswers('shared', early, { q1: ['A'] })
+    const localDraft = draftWithAnswers('shared', middle, { q1: ['B'] }, {
+      q1: mutation(middle, 'token-a'),
+    })
+    const remoteDraft = draftWithAnswers('shared', middle, { q1: ['C'] }, {
+      q1: mutation(middle, 'token-z'),
+    })
+
+    const forward = mergeStudyStatesFromBase(
+      state({ examDrafts: { '1': baseDraft } }),
+      state({ examDrafts: { '1': localDraft } }),
+      state({ examDrafts: { '1': remoteDraft } }),
+    ).examDrafts['1']!
+    const reversed = mergeStudyStatesFromBase(
+      state({ examDrafts: { '1': baseDraft } }),
+      state({ examDrafts: { '1': remoteDraft } }),
+      state({ examDrafts: { '1': localDraft } }),
+    ).examDrafts['1']!
+
+    expect(forward.answers.q1).toEqual(['C'])
+    expect(reversed.answers.q1).toEqual(['C'])
+    expect(forward.answerMutations.q1?.token).toBe('token-z')
+  })
+
+  test('retains a newer cleared-answer tombstone while merging another device question', () => {
+    const baseDraft = draftWithAnswers('shared', early, { q1: ['A'], q2: ['A'] })
+    const localDraft = draftWithAnswers('shared', middle, { q2: ['A'] }, {
+      q1: mutation(middle, 'clear-q1'), q2: mutation(early, 'base-q2'),
+    })
+    const remoteDraft = draftWithAnswers('shared', late, { q1: ['A'], q2: ['B'] }, {
+      q1: mutation(early, 'base-q1'), q2: mutation(late, 'remote-q2'),
+    })
+
+    const merged = mergeStudyStatesFromBase(
+      state({ examDrafts: { '1': baseDraft } }),
+      state({ examDrafts: { '1': localDraft }, updatedAt: middle }),
+      state({ examDrafts: { '1': remoteDraft }, updatedAt: late }),
+    ).examDrafts['1']!
+
+    expect(merged.answers.q1).toBeUndefined()
+    expect(merged.answerMutations.q1?.token).toBe('clear-q1')
+    expect(merged.answers.q2).toEqual(['B'])
+  })
+
+  test('does not splice answers when the same draft id has a different question structure', () => {
+    const baseDraft = draftWithAnswers('shared', early, { q1: ['A'] })
+    const localDraft = draftWithAnswers('shared', middle, { q1: ['B'] })
+    const remoteDraft = {
+      ...draftWithAnswers('shared', late, { q2: ['C'] }),
+      questionIds: ['q2'],
+    }
+
+    const merged = mergeStudyStatesFromBase(
+      state({ examDrafts: { '1': baseDraft } }),
+      state({ examDrafts: { '1': localDraft }, updatedAt: middle }),
+      state({ examDrafts: { '1': remoteDraft }, updatedAt: late }),
+    ).examDrafts['1']!
+
+    expect(merged.questionIds).toEqual(['q2'])
+    expect(merged.answers).toEqual({ q2: ['C'] })
+    expect(merged.answers.q1).toBeUndefined()
+  })
 })
 
 function state(overrides: Partial<StudyState> = {}): StudyState {
@@ -257,14 +344,30 @@ function progress(
 }
 
 function draft(id: string, updatedAt: string, answer: string[]): ExamDraft {
+  return draftWithAnswers(id, updatedAt, { q1: answer })
+}
+
+function draftWithAnswers(
+  id: string,
+  updatedAt: string,
+  answers: Record<string, string[]>,
+  answerMutations = Object.fromEntries(
+    Object.keys(answers).map((questionId) => [questionId, mutation(updatedAt, `${id}-${questionId}`)]),
+  ),
+): ExamDraft {
   return {
     id,
     paper: 1,
-    questionIds: ['q1'],
-    answers: { q1: answer },
+    questionIds: Object.keys(answerMutations),
+    answers,
+    answerMutations,
     startedAt: early,
     updatedAt,
   }
+}
+
+function mutation(updatedAt: string, token: string) {
+  return { updatedAt, token }
 }
 
 function result(id: string, submittedAt: string, percentage: number): ExamResult {

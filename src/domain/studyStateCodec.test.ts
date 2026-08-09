@@ -43,6 +43,68 @@ describe('decodeStudyState', () => {
     expect(decoded.questionProgress.q1).toHaveProperty('lastPracticeCorrect')
   })
 
+  test('deterministically normalizes legacy exam answers into per-question mutations', () => {
+    const first = decodeStudyState(legacyExamState())
+    const second = decodeStudyState(legacyExamState())
+
+    expect(first.examDrafts.draft?.answerMutations.q1).toEqual({
+      updatedAt: timestamp,
+      token: `legacy:q1:${timestamp}`,
+    })
+    expect(second.examDrafts.draft?.answerMutations.q1).toEqual(
+      first.examDrafts.draft?.answerMutations.q1,
+    )
+    expect(Object.getPrototypeOf(first.examDrafts.draft?.answerMutations)).toBeNull()
+  })
+
+  test('decodes and deeply clones the exact new exam mutation shape including dangerous keys', () => {
+    const input = validState() as unknown as Record<string, unknown>
+    const draft = (input.examDrafts as Record<string, Record<string, unknown>>).draft!
+    draft.questionIds = ['q1', '__proto__']
+    draft.answers = JSON.parse('{"q1":["B"],"__proto__":["A"]}')
+    draft.answerMutations = JSON.parse(
+      `{"q1":{"updatedAt":"${timestamp}","token":"device-a"},"__proto__":{"updatedAt":"2026-08-09T08:01:00+08:00","token":"device-b"}}`,
+    )
+
+    const decoded = decodeStudyState(input)
+    const decodedDraft = decoded.examDrafts.draft!
+
+    expect(Object.getPrototypeOf(decodedDraft.answers)).toBeNull()
+    expect(Object.getPrototypeOf(decodedDraft.answerMutations)).toBeNull()
+    expect(decodedDraft.answerMutations.__proto__).toEqual({
+      updatedAt: '2026-08-09T00:01:00.000Z',
+      token: 'device-b',
+    })
+    expect(decodedDraft.answerMutations.q1).not.toBe(
+      (draft.answerMutations as Record<string, unknown>).q1,
+    )
+  })
+
+  test('advances draft updatedAt to its latest selected answer mutation', () => {
+    const input = validState() as unknown as Record<string, unknown>
+    const draft = (input.examDrafts as Record<string, Record<string, unknown>>).draft!
+    draft.answerMutations = {
+      q1: { updatedAt: '2026-08-09T01:00:00.000Z', token: 'later-answer' },
+    }
+
+    expect(decodeStudyState(input).examDrafts.draft?.updatedAt)
+      .toBe('2026-08-09T01:00:00.000Z')
+  })
+
+  test.each([
+    ['an answer without mutation metadata', { answers: { q1: ['B'] }, answerMutations: {} }],
+    ['a mutation for a question outside the draft', { answers: { q1: ['B'] }, answerMutations: { q1: { updatedAt: timestamp, token: 'a' }, q2: { updatedAt: timestamp, token: 'b' } } }],
+    ['a malformed mutation timestamp', { answers: { q1: ['B'] }, answerMutations: { q1: { updatedAt: 'today', token: 'a' } } }],
+    ['an empty mutation token', { answers: { q1: ['B'] }, answerMutations: { q1: { updatedAt: timestamp, token: '' } } }],
+    ['an extra mutation field', { answers: { q1: ['B'] }, answerMutations: { q1: { updatedAt: timestamp, token: 'a', extra: true } } }],
+  ])('rejects %s', (_label, replacement) => {
+    const input = validState() as unknown as Record<string, unknown>
+    const draft = (input.examDrafts as Record<string, Record<string, unknown>>).draft!
+    Object.assign(draft, replacement)
+
+    expect(() => decodeStudyState(input)).toThrowError(InvalidStudyStateError)
+  })
+
   test.each(['lastPracticeAnswer', 'lastPracticeCorrect'])(
     'rejects a legacy progress payload with only %s present',
     (presentField) => {
@@ -206,6 +268,9 @@ function validState(): StudyState {
         paper: 1,
         questionIds: ['q1'],
         answers: { q1: ['B'] },
+        answerMutations: {
+          q1: { updatedAt: timestamp, token: 'device-q1' },
+        },
         startedAt: timestamp,
         updatedAt: timestamp,
       },
@@ -229,6 +294,13 @@ function validState(): StudyState {
     ],
     updatedAt: timestamp,
   }
+}
+
+function legacyExamState(): unknown {
+  const input = validState() as unknown as Record<string, unknown>
+  const draft = (input.examDrafts as Record<string, Record<string, unknown>>).draft!
+  delete draft.answerMutations
+  return input
 }
 
 function without<T extends object, K extends keyof T>(value: T, key: K): Omit<T, K> {

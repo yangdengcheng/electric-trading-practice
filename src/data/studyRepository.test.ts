@@ -1,6 +1,11 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { createEmptyState } from '../domain/state'
-import type { StudyState } from '../domain/types'
+import {
+  createExamDraftInExpectedSlot,
+  finalizeExam,
+  updateExamDraftAnswer,
+} from '../domain/exam'
+import type { Question, StudyState } from '../domain/types'
 import {
   SYNC_CODE,
   SyncConflictError,
@@ -64,12 +69,177 @@ describe('study repository', () => {
     ])
   })
 
+  test('replays a pure mutation recipe against the latest remote snapshot after a conflict', async () => {
+    const base = state({ updatedAt: '2026-08-09T00:00:00.000Z' })
+    const remote = stored(state({
+      updatedAt: '2026-08-09T01:00:00.000Z',
+      questionProgress: { remote: progress('2026-08-09T01:00:00.000Z') },
+    }), 2)
+    const source = new FakeDataSource(remote)
+    const recipe = vi.fn((current: StudyState) => ({
+      ...current,
+      examDrafts: {
+        ...current.examDrafts,
+        '1': examDraft('fixed-draft', ['A'], '2026-08-09T02:00:00.000Z', 'fixed-token'),
+      },
+      updatedAt: '2026-08-09T02:00:00.000Z',
+    }))
+
+    const saved = await createStudyRepository(source, () => now).mutate(stored(base, 1), recipe)
+
+    expect(recipe).toHaveBeenCalledTimes(2)
+    expect(saved.state.questionProgress.remote).toBeDefined()
+    expect(saved.state.examDrafts['1']?.answerMutations.q1?.token).toBe('fixed-token')
+    expect(source.savedStates.map((value) => value.examDrafts['1']?.answerMutations.q1?.token))
+      .toEqual(['fixed-token', 'fixed-token'])
+  })
+
+  test.each([
+    ['another question', { q1: ['A'], q2: ['B'] }, { q1: 'base-q1', q2: 'remote-q2' }],
+    ['the same question', { q1: ['B'], q2: ['A'] }, { q1: 'remote-q1', q2: 'base-q2' }],
+  ] as const)(
+    'recomputes an exam submission from latest answers when remote changes %s',
+    async (_label, remoteAnswers, remoteTokens) => {
+      const baseDraft = examDraftWithAnswers(
+        'submit-draft',
+        { q1: ['A'], q2: ['A'] },
+        { q1: 'base-q1', q2: 'base-q2' },
+        '2026-08-09T00:00:00.000Z',
+      )
+      const base = state({ examDrafts: { '1': baseDraft } })
+      const remoteDraft = examDraftWithAnswers(
+        'submit-draft',
+        remoteAnswers,
+        remoteTokens,
+        '2026-08-09T01:00:00.000Z',
+      )
+      const remote = stored(state({ examDrafts: { '1': remoteDraft }, updatedAt: remoteDraft.updatedAt }), 2)
+      const source = new FakeDataSource(remote)
+      const recipe = vi.fn((current: StudyState) => finalizeExam(current, {
+        paper: 1,
+        draftId: 'submit-draft',
+        questions: examQuestions,
+        resultId: 'fixed-result',
+        submittedAt: '2026-08-09T02:00:00.000Z',
+      }))
+
+      const saved = await createStudyRepository(source, () => now).mutate(stored(base, 1), recipe)
+
+      expect(recipe).toHaveBeenCalledTimes(2)
+      expect(saved.state.examDrafts['1']).toBeUndefined()
+      expect(saved.state.examHistory).toHaveLength(1)
+      expect(saved.state.examHistory[0]).toMatchObject({
+        id: 'fixed-result',
+        correct: _label === 'another question' ? 1 : 1,
+      })
+      expect(saved.state.questionProgress.q1?.lastAnswer).toEqual(remoteAnswers.q1)
+      expect(saved.state.questionProgress.q2?.lastAnswer).toEqual(remoteAnswers.q2)
+    },
+  )
+
+  test('does not write a stale result or delete a remotely replaced draft', async () => {
+    const baseDraft = examDraft('submit-draft', ['A'])
+    const base = state({ examDrafts: { '1': baseDraft } })
+    const replacement = examDraft('replacement-draft', ['B'], '2026-08-09T01:00:00.000Z', 'replacement-token')
+    const remote = stored(state({ examDrafts: { '1': replacement }, updatedAt: replacement.updatedAt }), 2)
+    const source = new FakeDataSource(remote)
+    const recipe = (current: StudyState) => finalizeExam(current, {
+      paper: 1,
+      draftId: 'submit-draft',
+      questions: [examQuestions[0]!],
+      resultId: 'must-not-exist',
+      submittedAt: '2026-08-09T02:00:00.000Z',
+    })
+
+    await expect(
+      createStudyRepository(source, () => now).mutate(stored(base, 1), recipe),
+    ).rejects.toThrow('考试草稿已变更')
+
+    expect(source.calls.filter(([operation]) => operation === 'save')).toHaveLength(1)
+    expect(source.row?.state.examDrafts['1']?.id).toBe('replacement-draft')
+    expect(source.row?.state.examHistory).toEqual([])
+  })
+
+  test.each([
+    ['empty slot becomes remotely created', null, undefined, 'remote-created'],
+    ['draft A is remotely replaced by draft B', 'draft-a', 'draft-a', 'draft-b'],
+  ] as const)(
+    'does not overwrite setup slot when %s',
+    async (_label, expectedDraftId, baseDraftId, remoteDraftId) => {
+      const base = state({
+        examDrafts: baseDraftId === undefined ? {} : { '1': examDraft(baseDraftId, ['A']) },
+      })
+      const remoteDraft = examDraft(remoteDraftId, ['B'], '2026-08-09T01:00:00.000Z', 'remote-token')
+      const remote = stored(state({ examDrafts: { '1': remoteDraft }, updatedAt: remoteDraft.updatedAt }), 2)
+      const source = new FakeDataSource(remote)
+      const localDraft = examDraft('local-new', [], '2026-08-09T02:00:00.000Z', 'local-token')
+
+      await expect(createStudyRepository(source, () => now).mutate(
+        stored(base, 1),
+        (current) => createExamDraftInExpectedSlot(current, {
+          paper: 1,
+          expectedDraftId,
+          draft: localDraft,
+        }),
+      )).rejects.toThrow('云端考试草稿已变更，请重新加载后确认')
+
+      expect(source.calls.filter(([operation]) => operation === 'save')).toHaveLength(1)
+      expect(source.row?.state.examDrafts['1']?.id).toBe(remoteDraftId)
+      expect(source.row?.state.examDrafts['1']?.answers.q1).toEqual(['B'])
+      expect(source.row?.state.examHistory).toEqual([])
+    },
+  )
+
+  test.each(['finalize', 'answer'] as const)(
+    'stops a replayed %s mutation when the remote same-id draft changes question structure',
+    async (operation) => {
+      const baseDraft = examDraft('same-id', ['A'])
+      const base = state({ examDrafts: { '1': baseDraft } })
+      const remoteDraft = {
+        ...examDraft('same-id', ['B'], '2026-08-09T01:00:00.000Z', 'remote-token'),
+        questionIds: ['remote-q'],
+        answers: { 'remote-q': ['B'] },
+        answerMutations: {
+          'remote-q': { updatedAt: '2026-08-09T01:00:00.000Z', token: 'remote-token' },
+        },
+      }
+      const source = new FakeDataSource(stored(
+        state({ examDrafts: { '1': remoteDraft }, updatedAt: remoteDraft.updatedAt }),
+        2,
+      ))
+      const recipe = operation === 'finalize'
+        ? (current: StudyState) => finalizeExam(current, {
+          paper: 1,
+          draftId: 'same-id',
+          questions: [examQuestions[0]!],
+          resultId: 'must-not-exist',
+          submittedAt: '2026-08-09T02:00:00.000Z',
+        })
+        : (current: StudyState) => updateExamDraftAnswer(current, {
+          paper: 1,
+          draftId: 'same-id',
+          expectedQuestionIds: ['q1'],
+          questionId: 'q1',
+          answer: ['A'],
+          mutation: { updatedAt: '2026-08-09T02:00:00.000Z', token: 'fixed-token' },
+        })
+
+      await expect(
+        createStudyRepository(source, () => now).mutate(stored(base, 1), recipe),
+      ).rejects.toThrow('考试草稿题目已变更，请重新加载')
+      expect(source.calls.filter(([operation]) => operation === 'save')).toHaveLength(1)
+      expect(source.row?.state.examDrafts['1']?.questionIds).toEqual(['remote-q'])
+      expect(source.row?.state.examHistory).toEqual([])
+    },
+  )
+
   test('does not resurrect a locally deleted draft after a remote-only conflict', async () => {
     const baseDraft = {
       id: 'draft',
       paper: 1,
       questionIds: ['q1'],
       answers: { q1: ['A'] },
+      answerMutations: {},
       startedAt: '2026-08-09T00:00:00.000Z',
       updatedAt: '2026-08-09T00:00:00.000Z',
     }
@@ -100,6 +270,7 @@ describe('study repository', () => {
       paper: 1,
       questionIds: ['q1'],
       answers: { q1: ['A'] },
+      answerMutations: {},
       startedAt: '2026-08-09T00:00:00.000Z',
       updatedAt: '2026-08-09T00:00:00.000Z',
     }
@@ -203,6 +374,7 @@ class FakeDataSource implements StudyStateDataSource {
   conflictOnceWith: StoredStudyState | null = null
   conflicts: StoredStudyState[] = []
   nextError: unknown = null
+  savedStates: StudyState[] = []
 
   constructor(row: StoredStudyState | null = null) {
     this.row = row
@@ -219,6 +391,7 @@ class FakeDataSource implements StudyStateDataSource {
     nextState: StudyState,
   ): Promise<StoredStudyState> {
     this.calls.push(['save', syncCode, expectedVersion])
+    this.savedStates.push(structuredClone(nextState))
 
     if (this.nextError !== null) {
       const error = this.nextError
@@ -273,4 +446,34 @@ function progress(updatedAt: string) {
 
 function conflict() {
   return { code: '40001', message: 'VERSION_CONFLICT' }
+}
+
+const examQuestions: Question[] = [
+  { id: 'q1', paper: 1, type: 'single', number: 1, stem: 'q1', options: [], answer: ['A'] },
+  { id: 'q2', paper: 1, type: 'single', number: 2, stem: 'q2', options: [], answer: ['A'] },
+]
+
+function examDraft(id: string, answer: string[], updatedAt = '2026-08-09T00:00:00.000Z', token = 'base-q1') {
+  return examDraftWithAnswers(id, { q1: answer }, { q1: token }, updatedAt)
+}
+
+function examDraftWithAnswers(
+  id: string,
+  answers: Readonly<Record<string, readonly string[]>>,
+  tokens: Readonly<Record<string, string>>,
+  updatedAt: string,
+) {
+  return {
+    id,
+    paper: 1,
+    questionIds: Object.keys(tokens),
+    answers: Object.fromEntries(
+      Object.entries(answers).map(([questionId, answer]) => [questionId, [...answer]]),
+    ),
+    answerMutations: Object.fromEntries(
+      Object.entries(tokens).map(([questionId, token]) => [questionId, { updatedAt, token }]),
+    ),
+    startedAt: '2026-08-09T00:00:00.000Z',
+    updatedAt,
+  }
 }

@@ -3,6 +3,9 @@ import AppShell from './components/AppShell'
 import type { StudyRepository } from './data/studyRepository'
 import HomePage from './pages/HomePage'
 import PracticePage from './pages/PracticePage'
+import ExamPage from './pages/ExamPage'
+import ExamResultPage from './pages/ExamResultPage'
+import ExamSetupPage from './pages/ExamSetupPage'
 import { StudyProvider } from './state/StudyProvider'
 
 interface AppProps {
@@ -10,8 +13,6 @@ interface AppProps {
 }
 
 const placeholders = {
-  exam: '模拟考试',
-  examResult: '考试结果',
   wrongAnswers: '错题本',
   settings: '设置',
 }
@@ -20,15 +21,15 @@ export default function App({ repository }: AppProps) {
   return (
     <StudyProvider repository={repository}>
       <AppShell>
-        <Routes>
+        {(guardedLocation) => <Routes location={guardedLocation}>
           <Route path="/" element={<HomePage />} />
           <Route path="/practice" element={<PracticePage />} />
           <Route path="/practice/:paperId" element={<PracticePage />} />
-          <Route path="/exam" element={<PlaceholderPage title={placeholders.exam} />} />
-          <Route path="/exam/:paperId" element={<PlaceholderPage title={placeholders.exam} />} />
+          <Route path="/exam" element={<ExamSetupPage />} />
+          <Route path="/exam/:paperId" element={<ExamPage />} />
           <Route
             path="/exam-result/:resultId"
-            element={<PlaceholderPage title={placeholders.examResult} />}
+            element={<ExamResultPage />}
           />
           <Route
             path="/wrong-answers"
@@ -36,7 +37,7 @@ export default function App({ repository }: AppProps) {
           />
           <Route path="/settings" element={<PlaceholderPage title={placeholders.settings} />} />
           <Route path="*" element={<NotFoundPage />} />
-        </Routes>
+        </Routes>}
       </AppShell>
     </StudyProvider>
   )

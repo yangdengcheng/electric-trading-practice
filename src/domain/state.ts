@@ -77,13 +77,12 @@ export function mergeStudyStatesFromBase(
       remote.updatedAt,
       cloneQuestionProgress,
     ),
-    examDrafts: mergeTimestampedRecordsFromBase(
+    examDrafts: mergeExamDraftRecordsFromBase(
       base.examDrafts,
       local.examDrafts,
       remote.examDrafts,
       local.updatedAt,
       remote.updatedAt,
-      cloneExamDraft,
     ),
     examHistory: mergeExamHistory(local.examHistory, remote.examHistory),
     updatedAt: newestTimestamp(
@@ -91,6 +90,131 @@ export function mergeStudyStatesFromBase(
       newestTimestamp(local.updatedAt, remote.updatedAt),
     ),
   }
+}
+
+function mergeExamDraftRecordsFromBase(
+  base: Record<string, ExamDraft>,
+  local: Record<string, ExamDraft>,
+  remote: Record<string, ExamDraft>,
+  localDeletionAt: string,
+  remoteDeletionAt: string,
+): Record<string, ExamDraft> {
+  const merged = createSafeRecord<ExamDraft>()
+  const keys = new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(remote)])
+
+  for (const key of keys) {
+    const baseValue = getOwn(base, key)
+    const localValue = getOwn(local, key)
+    const remoteValue = getOwn(remote, key)
+    const localChanged = !valuesEqual(baseValue, localValue)
+    const remoteChanged = !valuesEqual(baseValue, remoteValue)
+    let selected: ExamDraft | undefined
+
+    if (!localChanged && !remoteChanged) selected = baseValue
+    else if (localChanged && !remoteChanged) selected = localValue
+    else if (!localChanged && remoteChanged) selected = remoteValue
+    else if (
+      localValue !== undefined &&
+      remoteValue !== undefined &&
+      sameDraftStructure(localValue, remoteValue)
+    ) {
+      selected = mergeSameExamDraft(localValue, remoteValue)
+    } else if (localValue !== undefined && remoteValue !== undefined) {
+      selected = selectWholeDraft(localValue, remoteValue)
+    } else {
+      selected = resolveConcurrentRecordChange(
+        localValue,
+        remoteValue,
+        localDeletionAt,
+        remoteDeletionAt,
+      )
+    }
+
+    if (selected !== undefined) merged[key] = cloneExamDraft(selected)
+  }
+  return merged
+}
+
+function sameDraftStructure(left: ExamDraft, right: ExamDraft): boolean {
+  return left.id === right.id &&
+    left.paper === right.paper &&
+    left.questionIds.length === right.questionIds.length &&
+    left.questionIds.every((questionId, index) => questionId === right.questionIds[index])
+}
+
+function mergeSameExamDraft(left: ExamDraft, right: ExamDraft): ExamDraft {
+  const structure = selectWholeDraft(left, right)
+  const answers = createSafeRecord<string[]>()
+  const answerMutations = createSafeRecord<ExamDraft['answerMutations'][string]>()
+  let updatedAt = newestTimestamp(left.updatedAt, right.updatedAt)
+  const questionIds = new Set([
+    ...Object.keys(left.answerMutations),
+    ...Object.keys(right.answerMutations),
+  ])
+
+  for (const questionId of questionIds) {
+    const source = selectQuestionMutationSource(left, right, questionId)
+    if (source === undefined) continue
+    const mutation = source.answerMutations[questionId]!
+    answerMutations[questionId] = { ...mutation }
+    updatedAt = newestTimestamp(updatedAt, mutation.updatedAt)
+    if (Object.prototype.hasOwnProperty.call(source.answers, questionId)) {
+      answers[questionId] = [...source.answers[questionId]!]
+    }
+  }
+
+  return {
+    id: structure.id,
+    paper: structure.paper,
+    questionIds: [...structure.questionIds],
+    answers,
+    answerMutations,
+    startedAt: structure.startedAt,
+    updatedAt,
+  }
+}
+
+function selectQuestionMutationSource(
+  left: ExamDraft,
+  right: ExamDraft,
+  questionId: string,
+): ExamDraft | undefined {
+  const leftMutation = getOwn(left.answerMutations, questionId)
+  const rightMutation = getOwn(right.answerMutations, questionId)
+  if (leftMutation === undefined) return rightMutation === undefined ? undefined : right
+  if (rightMutation === undefined) return left
+  const timestampDifference = timestampMillis(leftMutation.updatedAt) - timestampMillis(rightMutation.updatedAt)
+  if (timestampDifference !== 0) return timestampDifference > 0 ? left : right
+  if (leftMutation.token !== rightMutation.token) {
+    return leftMutation.token > rightMutation.token ? left : right
+  }
+  return answerTieKey(left, questionId) >= answerTieKey(right, questionId) ? left : right
+}
+
+function answerTieKey(draft: ExamDraft, questionId: string): string {
+  return Object.prototype.hasOwnProperty.call(draft.answers, questionId)
+    ? `value:${JSON.stringify(draft.answers[questionId])}`
+    : 'tombstone'
+}
+
+function selectWholeDraft(left: ExamDraft, right: ExamDraft): ExamDraft {
+  const timestampDifference = timestampMillis(left.updatedAt) - timestampMillis(right.updatedAt)
+  if (timestampDifference !== 0) return timestampDifference > 0 ? left : right
+  return draftTieKey(left) >= draftTieKey(right) ? left : right
+}
+
+function draftTieKey(draft: ExamDraft): string {
+  const answerEntries = Object.keys(draft.answers).sort().map((key) => [key, draft.answers[key]])
+  const mutationEntries = Object.keys(draft.answerMutations).sort()
+    .map((key) => [key, draft.answerMutations[key]])
+  return JSON.stringify([
+    draft.id,
+    draft.paper,
+    draft.questionIds,
+    answerEntries,
+    mutationEntries,
+    draft.startedAt,
+  ])
 }
 
 function mergeTimestampedRecords<T extends { updatedAt: string }>(
@@ -269,13 +393,18 @@ function cloneQuestionProgress(value: QuestionProgress): QuestionProgress {
 
 function cloneExamDraft(value: ExamDraft): ExamDraft {
   const answers = createSafeRecord<string[]>()
+  const answerMutations = createSafeRecord<ExamDraft['answerMutations'][string]>()
   for (const [questionId, answer] of Object.entries(value.answers)) {
     answers[questionId] = [...answer]
+  }
+  for (const [questionId, mutation] of Object.entries(value.answerMutations)) {
+    answerMutations[questionId] = { ...mutation }
   }
   return {
     ...value,
     questionIds: [...value.questionIds],
     answers,
+    answerMutations,
   }
 }
 

@@ -4,6 +4,8 @@ import type { LoadedState, StudyRepository } from '../data/studyRepository'
 import { createEmptyState } from '../domain/state'
 import type { StudyState } from '../domain/types'
 import { StudyProvider, useStudy, type StudyContextValue } from './StudyProvider'
+import { getExamAnswerDraft, setExamAnswerPending } from './examDraftStore'
+import { getPracticeDraft, setPracticeDraftSelection } from './practiceDraftStore'
 
 afterEach(cleanup)
 
@@ -22,15 +24,17 @@ function loaded(state: StudyState, version = 1): LoadedState {
 }
 
 function createFakeRepository(initial: LoadedState): StudyRepository {
-  return {
+  const repo: StudyRepository = {
     load: vi.fn().mockResolvedValue(initial),
     save: vi.fn(async (_current: LoadedState, next: StudyState) =>
       loaded(next, initial.version + 1),
     ),
+    mutate: vi.fn((current, recipe) => repo.save(current, recipe(current.state))),
     reset: vi.fn().mockResolvedValue(
       loaded(createEmptyState('2026-08-09T12:00:00.000Z'), initial.version + 1),
     ),
   }
+  return repo
 }
 
 function advance(current: StudyState): StudyState {
@@ -100,6 +104,22 @@ describe('mutation contract', () => {
 
     expect(screen.getByText(initial.state.updatedAt)).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('清空失败')
+  })
+
+  test('clears exam and practice ephemeral drafts only after a successful reset', async () => {
+    const initial = loaded(createEmptyState('2026-08-09T10:00:00.000Z'))
+    const repository = createFakeRepository(initial)
+    const view = renderProvider(repository)
+    await screen.findByText(initial.state.updatedAt)
+    setExamAnswerPending(1, 'draft-1', 'q1', ['A'], vi.fn())
+    setPracticeDraftSelection(1, 'q1', ['B'])
+
+    await act(async () => {
+      await view.getContext().reset()
+    })
+
+    expect(getExamAnswerDraft(1, 'draft-1', 'q1')).toBeUndefined()
+    expect(getPracticeDraft(1, 'q1')).toBeUndefined()
   })
 
   test('rejects updates when cloud state is not loaded', async () => {

@@ -40,8 +40,14 @@ export interface ExamDraft {
   paper: number
   questionIds: string[]
   answers: Record<string, string[]>
+  answerMutations: Record<string, ExamAnswerMutation>
   startedAt: string
   updatedAt: string
+}
+
+export interface ExamAnswerMutation {
+  updatedAt: string
+  token: string
 }
 
 export interface ExamTypeStats {

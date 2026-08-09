@@ -48,13 +48,19 @@ export function clearPracticeDraft(paper: number, questionId: string): void {
   emitChange()
 }
 
+export function clearAllPracticeDrafts(): void {
+  if (draftsByPaper.size === 0) return
+  draftsByPaper.clear()
+  emitChange()
+}
+
 export function subscribePracticeDraftStore(listener: Listener): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
 
 export function resetPracticeDraftStoreForTests(): void {
-  draftsByPaper.clear()
+  clearAllPracticeDrafts()
   listeners.clear()
 }
 

@@ -1,9 +1,24 @@
-import { useEffect, useRef, type ReactNode } from 'react'
-import { NavLink, useLocation } from 'react-router-dom'
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
+import { NavLink, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { useStudy } from '../state/StudyProvider'
+import {
+  discardAllExamAnswerDrafts,
+  getExamDraftStoreRevision,
+  getExamSubmissionDraft,
+  getLatestExamSubmissionDraft,
+  hasUnsavedExamAnswers,
+  subscribeExamDraftStore,
+} from '../state/examDraftStore'
 
 interface AppShellProps {
-  children: ReactNode
+  children: ReactNode | ((location?: string) => ReactNode)
 }
 
 const navItems = [
@@ -15,16 +30,85 @@ const navItems = [
 ]
 
 export default function AppShell({ children }: AppShellProps) {
-  const { pathname } = useLocation()
-  const { saving } = useStudy()
+  const { pathname, search } = useLocation()
+  const navigate = useNavigate()
+  const navigationType = useNavigationType()
+  const { saving, state } = useStudy()
   const mainRef = useRef<HTMLElement>(null)
+  const continueButtonRef = useRef<HTMLButtonElement>(null)
+  const abandonButtonRef = useRef<HTMLButtonElement>(null)
+  const restoreFocusRef = useRef<HTMLElement | null>(null)
+  const dialogWasOpenRef = useRef(false)
+  const safeLocationRef = useRef(`${pathname}${search}`)
+  const [blockedLocation, setBlockedLocation] = useState<string | null>(null)
+  const [discarding, setDiscarding] = useState(false)
+  const [discardError, setDiscardError] = useState<string | null>(null)
+  useSyncExternalStore(
+    subscribeExamDraftStore,
+    getExamDraftStoreRevision,
+    getExamDraftStoreRevision,
+  )
+  const hasUnsavedExamDraft = hasUnsavedExamAnswers()
+  const navigationLocked = saving || hasUnsavedExamDraft
+  const savingExam = saving && /^\/exam\/(?:[1-9]|10)(?:[/?]|$)/.test(safeLocationRef.current)
+  const spaNavigationLocked = savingExam || hasUnsavedExamDraft
+  const currentLocation = `${pathname}${search}`
+  const safePaperMatch = safeLocationRef.current.match(/^\/exam\/([1-9]|10)(?:[/?]|$)/)
+  const safePaper = safePaperMatch === null ? null : Number(safePaperMatch[1])
+  const safeDraft = safePaper === null ? undefined : state?.examDrafts[String(safePaper)]
+  const safeSubmission = safePaper === null
+    ? undefined
+    : safeDraft === undefined
+      ? getLatestExamSubmissionDraft(safePaper)
+      : getExamSubmissionDraft(safePaper, safeDraft.id)
+  const isAllowedCommittedExamResult = safeSubmission?.status === 'succeeded'
+    && pathname === `/exam-result/${encodeURIComponent(safeSubmission.resultId)}`
+    && (state?.examHistory.some(({ id }) => id === safeSubmission.resultId) ?? false)
 
   useEffect(() => {
     mainRef.current?.focus({ preventScroll: true })
   }, [pathname])
 
   useEffect(() => {
-    if (!saving) {
+    if (!spaNavigationLocked || isAllowedCommittedExamResult) {
+      safeLocationRef.current = currentLocation
+      if (blockedLocation !== null) {
+        setBlockedLocation(null)
+        setDiscardError(null)
+      }
+      return
+    }
+    if (currentLocation !== safeLocationRef.current) {
+      if (blockedLocation === null) {
+        setBlockedLocation(currentLocation)
+        setDiscardError(null)
+      }
+      navigate(safeLocationRef.current, { replace: navigationType !== 'POP' })
+    }
+  }, [blockedLocation, currentLocation, isAllowedCommittedExamResult, navigate, navigationType, spaNavigationLocked])
+
+  useEffect(() => {
+    if (blockedLocation !== null) {
+      if (!dialogWasOpenRef.current) {
+        restoreFocusRef.current = document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null
+        dialogWasOpenRef.current = true
+      }
+      continueButtonRef.current?.focus()
+      return
+    }
+    if (dialogWasOpenRef.current) {
+      dialogWasOpenRef.current = false
+      const target = restoreFocusRef.current
+      restoreFocusRef.current = null
+      if (target?.isConnected) target.focus({ preventScroll: true })
+      else mainRef.current?.focus({ preventScroll: true })
+    }
+  }, [blockedLocation, currentLocation])
+
+  useEffect(() => {
+    if (!navigationLocked) {
       return
     }
     const preventUnload = (event: BeforeUnloadEvent) => {
@@ -33,7 +117,47 @@ export default function AppShell({ children }: AppShellProps) {
     }
     window.addEventListener('beforeunload', preventUnload)
     return () => window.removeEventListener('beforeunload', preventUnload)
-  }, [saving])
+  }, [navigationLocked])
+
+  const abandonAndLeave = async () => {
+    if (blockedLocation === null || discarding) return
+    setDiscarding(true)
+    setDiscardError(null)
+    try {
+      await discardAllExamAnswerDrafts()
+      const destination = blockedLocation
+      setBlockedLocation(null)
+      safeLocationRef.current = destination
+      navigate(destination, { replace: true })
+    } catch (reason) {
+      setDiscardError(asError(reason).message)
+    } finally {
+      setDiscarding(false)
+    }
+  }
+
+  const trapDialogFocus = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Tab') return
+    const controls = [continueButtonRef.current, abandonButtonRef.current]
+      .filter((control): control is HTMLButtonElement => control !== null && !control.disabled)
+    if (controls.length === 0) {
+      event.preventDefault()
+      return
+    }
+    const currentIndex = controls.indexOf(document.activeElement as HTMLButtonElement)
+    const nextIndex = event.shiftKey
+      ? (currentIndex <= 0 ? controls.length - 1 : currentIndex - 1)
+      : (currentIndex < 0 || currentIndex === controls.length - 1 ? 0 : currentIndex + 1)
+    event.preventDefault()
+    controls[nextIndex]?.focus()
+  }
+
+  const submissionOnly = blockedLocation !== null && savingExam && !hasUnsavedExamDraft
+  const guardedContentLocation = spaNavigationLocked
+    && !isAllowedCommittedExamResult
+    && currentLocation !== safeLocationRef.current
+    ? safeLocationRef.current
+    : undefined
 
   return (
     <div className="app-shell">
@@ -57,12 +181,12 @@ export default function AppShell({ children }: AppShellProps) {
         aria-label="学习内容"
         tabIndex={-1}
       >
-        {children}
+        {typeof children === 'function' ? children(guardedContentLocation) : children}
       </main>
 
       <nav className="bottom-nav" aria-label="主要导航">
         {navItems.map((item) => (
-          saving ? (
+          navigationLocked ? (
             <span key={item.to} role="link" aria-disabled="true" aria-label={item.label}>
               {item.label}
             </span>
@@ -78,6 +202,32 @@ export default function AppShell({ children }: AppShellProps) {
           )
         ))}
       </nav>
+
+      {blockedLocation !== null ? (
+        <div className="navigation-guard-backdrop">
+          <section
+            className="navigation-guard-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="navigation-guard-heading"
+            onKeyDown={trapDialogFocus}
+          >
+            <h2 id="navigation-guard-heading">{submissionOnly ? '正在交卷' : '有答案尚未保存'}</h2>
+            <p>{submissionOnly
+              ? '交卷正在同步到云端，请等待完成。'
+              : '请继续保存，或明确放弃这次未保存的答案后再离开。'}</p>
+            {discardError ? <p className="practice-save-error" role="alert">{discardError}</p> : null}
+            <div className="practice-actions">
+              <button ref={continueButtonRef} className="button button--secondary" type="button" disabled={discarding} onClick={() => setBlockedLocation(null)}>{submissionOnly ? '继续等待' : '继续保存'}</button>
+              {!submissionOnly ? <button ref={abandonButtonRef} className="button button--primary" type="button" disabled={discarding} onClick={() => void abandonAndLeave()}>{discarding ? '正在放弃…' : '放弃未保存答案'}</button> : null}
+            </div>
+          </section>
+        </div>
+      ) : null}
     </div>
   )
+}
+
+function asError(reason: unknown) {
+  return reason instanceof Error ? reason : new Error(String(reason))
 }

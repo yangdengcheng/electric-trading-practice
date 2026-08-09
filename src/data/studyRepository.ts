@@ -17,8 +17,11 @@ export type StoredStudyState = LoadedState
 export interface StudyRepository {
   load(): Promise<LoadedState>
   save(current: LoadedState, next: StudyState): Promise<LoadedState>
+  mutate(current: LoadedState, recipe: StudyMutation): Promise<LoadedState>
   reset(): Promise<LoadedState>
 }
+
+export type StudyMutation = (current: StudyState) => StudyState
 
 export interface StudyStateDataSource {
   read(syncCode: string): Promise<StoredStudyState | null>
@@ -119,6 +122,32 @@ export function createStudyRepository(
             base = remote.state
             expectedVersion = remote.version
           }
+        }
+      }
+
+      throw new SyncConflictError()
+    },
+
+    async mutate(current: LoadedState, recipe: StudyMutation): Promise<LoadedState> {
+      assertExpectedVersion(current.version)
+      let latest = current
+
+      for (let conflictCount = 0; conflictCount < MAX_CONFLICTS; conflictCount += 1) {
+        // Recipes are required to be pure. Callers capture UUIDs and timestamps
+        // outside the recipe so replaying against a newer snapshot is stable.
+        const candidate = recipe(latest.state)
+        try {
+          return await dataSource.save(SYNC_CODE, latest.version, candidate)
+        } catch (error) {
+          if (!isVersionConflict(error)) {
+            throw toSyncError(error)
+          }
+          if (conflictCount === MAX_CONFLICTS - 1) {
+            throw new SyncConflictError({ cause: error })
+          }
+
+          const remote = await readOrThrow(dataSource)
+          latest = remote ?? { state: createEmptyState(clock()), version: 0 }
         }
       }
 

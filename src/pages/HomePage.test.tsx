@@ -25,16 +25,18 @@ function loaded(state: StudyState, version = 1): LoadedState {
 }
 
 function createFakeRepository(initial: LoadedState): StudyRepository {
-  return {
+  const repo: StudyRepository = {
     load: vi.fn().mockResolvedValue(initial),
     save: vi.fn(async (_current: LoadedState, next: StudyState) => ({
       state: next,
       version: initial.version + 1,
     })),
+    mutate: vi.fn((current, recipe) => repo.save(current, recipe(current.state))),
     reset: vi.fn().mockResolvedValue(
       loaded(createEmptyState('2026-08-09T12:00:00.000Z'), initial.version + 1),
     ),
   }
+  return repo
 }
 
 function renderHome(repository: StudyRepository) {
@@ -148,6 +150,7 @@ describe('cloud-backed home page', () => {
       paper: 4,
       questionIds: ['q1', 'q2', 'q3'],
       answers: { q1: ['A'] },
+      answerMutations: {},
       startedAt: '2026-08-09T10:00:00.000Z',
       updatedAt: '2026-08-09T11:30:00.000Z',
     }

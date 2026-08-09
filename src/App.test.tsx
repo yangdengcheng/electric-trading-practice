@@ -8,11 +8,13 @@ import type { StudyRepository } from './data/studyRepository'
 import { createEmptyState } from './domain/state'
 import type { Question } from './domain/types'
 import { resetPracticeDraftStoreForTests } from './state/practiceDraftStore'
+import { getExamAnswerDraft, resetExamDraftStoreForTests } from './state/examDraftStore'
 
 afterEach(() => {
   cleanup()
   resetQuestionBankForTests()
   resetPracticeDraftStoreForTests()
+  resetExamDraftStoreForTests()
 })
 
 function deferred<T>() {
@@ -26,11 +28,13 @@ function deferred<T>() {
 }
 
 function createRepository(state = createEmptyState('2026-08-09T10:00:00.000Z')): StudyRepository {
-  return {
+  const repo: StudyRepository = {
     load: vi.fn().mockResolvedValue({ state, version: 1 }),
     save: vi.fn(async (_current, next) => ({ state: next, version: 2 })),
+    mutate: vi.fn((current, recipe) => repo.save(current, recipe(current.state))),
     reset: vi.fn().mockResolvedValue({ state, version: 2 }),
   }
+  return repo
 }
 
 test('renders the study heading', () => {
@@ -202,6 +206,338 @@ test('recovers a failed pending answer after browser history unmounts and restor
   expect(screen.getByRole('radio', { name: /B.*恢复答案 B/ })).toBeChecked()
   expect(screen.getByRole('button', { name: '重新保存' })).toBeInTheDocument()
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
+})
+
+test('blocks browser history and global links for a failed exam answer until the user explicitly abandons it', async () => {
+  const user = userEvent.setup()
+  const state = createEmptyState('2026-08-09T10:00:00.000Z')
+  state.examDrafts['1'] = {
+    id: 'guard-draft', paper: 1, questionIds: ['guard-q1'], answers: {}, answerMutations: {},
+    startedAt: state.updatedAt, updatedAt: state.updatedAt,
+  }
+  const repo = createRepository(state)
+  vi.mocked(repo.save).mockRejectedValueOnce(new Error('答案保存失败'))
+  resetQuestionBankForTests(vi.fn().mockResolvedValue({ ok: true, json: async () => [{
+    id: 'guard-q1', paper: 1, type: 'single', number: 1, stem: '离开保护题',
+    options: [{ key: 'A', text: '保护选项 A' }, { key: 'B', text: '保护选项 B' }], answer: ['A'],
+  } satisfies Question] }))
+  let navigateHistory!: NavigateFunction
+  function Harness() { navigateHistory = useNavigate(); return <App repository={repo} /> }
+  render(<MemoryRouter initialEntries={['/', '/exam/1']} initialIndex={1}><Harness /></MemoryRouter>)
+
+  await user.click(await screen.findByRole('radio', { name: /B.*保护选项 B/ }))
+  expect(await screen.findByRole('button', { name: '重新保存' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '首页' })).toHaveAttribute('aria-disabled', 'true')
+
+  await act(async () => navigateHistory(-1))
+  expect(await screen.findByRole('dialog', { name: '有答案尚未保存' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '离开保护题' })).toBeInTheDocument()
+
+  await act(async () => navigateHistory(-1))
+  expect(await screen.findByRole('dialog', { name: '有答案尚未保存' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '离开保护题' })).toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: '继续保存' }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '离开保护题' })).toBeInTheDocument()
+
+  await act(async () => navigateHistory(-1))
+  await user.click(await screen.findByRole('button', { name: '放弃未保存答案' }))
+  expect(await screen.findByRole('heading', { name: '今天继续稳稳进步' })).toBeInTheDocument()
+})
+
+test('does not allow an old result route to bypass a new exam draft with an unsaved answer', async () => {
+  const user = userEvent.setup()
+  const state = createEmptyState('2026-08-09T10:00:00.000Z')
+  state.examHistory.push({
+    id: 'old-result', paper: 1, total: 1, answered: 1, correct: 1, percentage: 100,
+    perType: {
+      single: { total: 1, answered: 1, correct: 1, percentage: 100 },
+      multiple: { total: 0, answered: 0, correct: 0, percentage: 0 },
+      judgment: { total: 0, answered: 0, correct: 0, percentage: 0 },
+    },
+    wrongQuestionIds: [], submittedAt: '2026-08-08T10:00:00.000Z',
+  })
+  state.examDrafts['1'] = {
+    id: 'new-after-old-result', paper: 1, questionIds: ['old-result-guard-q1'], answers: {}, answerMutations: {},
+    startedAt: state.updatedAt, updatedAt: state.updatedAt,
+  }
+  const repo = createRepository(state)
+  vi.mocked(repo.save).mockRejectedValueOnce(new Error('新考试答案保存失败'))
+  resetQuestionBankForTests(vi.fn().mockResolvedValue({ ok: true, json: async () => [{
+    id: 'old-result-guard-q1', paper: 1, type: 'single', number: 1, stem: '旧成绩绕过保护题',
+    options: [{ key: 'A', text: '旧成绩选项 A' }, { key: 'B', text: '旧成绩选项 B' }], answer: ['A'],
+  } satisfies Question] }))
+  let navigateHistory!: NavigateFunction
+  function Harness() { navigateHistory = useNavigate(); return <App repository={repo} /> }
+  render(
+    <MemoryRouter initialEntries={['/exam-result/old-result', '/exam/1']} initialIndex={1}>
+      <Harness />
+    </MemoryRouter>,
+  )
+
+  await user.click(await screen.findByRole('radio', { name: /B.*旧成绩选项 B/ }))
+  expect(await screen.findByRole('button', { name: '重新保存' })).toBeInTheDocument()
+  await act(async () => navigateHistory(-1))
+
+  expect(await screen.findByRole('dialog', { name: '有答案尚未保存' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '旧成绩绕过保护题' })).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: '考试结果' })).not.toBeInTheDocument()
+})
+
+test('waits for a pending exam save and compensates it before honoring explicit abandon navigation', async () => {
+  const user = userEvent.setup()
+  const state = createEmptyState('2026-08-09T10:00:00.000Z')
+  state.examDrafts['1'] = {
+    id: 'pending-draft', paper: 1, questionIds: ['pending-q1'], answers: {}, answerMutations: {},
+    startedAt: state.updatedAt, updatedAt: state.updatedAt,
+  }
+  const repo = createRepository(state)
+  const pendingSave = deferred<Awaited<ReturnType<StudyRepository['save']>>>()
+  vi.mocked(repo.save).mockReturnValueOnce(pendingSave.promise)
+  resetQuestionBankForTests(vi.fn().mockResolvedValue({ ok: true, json: async () => [{
+    id: 'pending-q1', paper: 1, type: 'single', number: 1, stem: '待保存保护题',
+    options: [{ key: 'A', text: '待保存选项 A' }, { key: 'B', text: '待保存选项 B' }], answer: ['A'],
+  } satisfies Question] }))
+  let navigateHistory!: NavigateFunction
+  function Harness() { navigateHistory = useNavigate(); return <App repository={repo} /> }
+  render(<MemoryRouter initialEntries={['/', '/exam/1']} initialIndex={1}><Harness /></MemoryRouter>)
+
+  await user.click(await screen.findByRole('radio', { name: /A.*待保存选项 A/ }))
+  await waitFor(() => expect(repo.save).toHaveBeenCalledOnce())
+  await act(async () => navigateHistory(-1))
+  await user.click(await screen.findByRole('button', { name: '放弃未保存答案' }))
+  expect(screen.getByRole('button', { name: '正在放弃…' })).toBeDisabled()
+  expect(screen.getByRole('heading', { name: '待保存保护题' })).toBeInTheDocument()
+
+  const initiallySaved = vi.mocked(repo.save).mock.calls[0]![1]
+  await act(async () => pendingSave.resolve({ state: initiallySaved, version: 2 }))
+  await waitFor(() => expect(repo.save).toHaveBeenCalledTimes(2))
+  expect(vi.mocked(repo.save).mock.calls[1]![1].examDrafts['1']?.answers['pending-q1']).toBeUndefined()
+  expect(await screen.findByRole('heading', { name: '今天继续稳稳进步' })).toBeInTheDocument()
+})
+
+test('does not roll back a concurrent same-value answer owned by a different mutation token', async () => {
+  const user = userEvent.setup()
+  const state = createEmptyState('2026-08-09T10:00:00.000Z')
+  state.examDrafts['1'] = {
+    id: 'concurrent-draft', paper: 1, questionIds: ['concurrent-q1'], answers: {}, answerMutations: {},
+    startedAt: state.updatedAt, updatedAt: state.updatedAt,
+  }
+  const repo = createRepository(state)
+  const pendingSave = deferred<Awaited<ReturnType<StudyRepository['save']>>>()
+  vi.mocked(repo.save).mockReturnValueOnce(pendingSave.promise)
+  resetQuestionBankForTests(vi.fn().mockResolvedValue({ ok: true, json: async () => [{
+    id: 'concurrent-q1', paper: 1, type: 'multiple', number: 1, stem: '并发保护题',
+    options: [
+      { key: 'A', text: '并发选项 A' },
+      { key: 'B', text: '并发选项 B' },
+      { key: 'C', text: '并发选项 C' },
+    ],
+    answer: ['A', 'B'],
+  } satisfies Question] }))
+  let navigateHistory!: NavigateFunction
+  function Harness() { navigateHistory = useNavigate(); return <App repository={repo} /> }
+  render(<MemoryRouter initialEntries={['/', '/exam/1']} initialIndex={1}><Harness /></MemoryRouter>)
+
+  await user.click(await screen.findByRole('checkbox', { name: /A.*并发选项 A/ }))
+  await waitFor(() => expect(repo.save).toHaveBeenCalledOnce())
+  await act(async () => navigateHistory(-1))
+  await user.click(await screen.findByRole('button', { name: '放弃未保存答案' }))
+
+  const remoteChanged = structuredClone(vi.mocked(repo.save).mock.calls[0]![1])
+  remoteChanged.examDrafts['1']!.answers['concurrent-q1'] = ['A']
+  remoteChanged.examDrafts['1']!.answerMutations['concurrent-q1'] = {
+    updatedAt: '2026-08-09T11:00:00.000Z',
+    token: 'remote-same-value-token',
+  }
+  await act(async () => pendingSave.resolve({ state: remoteChanged, version: 2 }))
+
+  await waitFor(() => expect(repo.save).toHaveBeenCalledTimes(2))
+  expect(vi.mocked(repo.save).mock.calls[1]![1].examDrafts['1']?.answers['concurrent-q1']).toEqual(['A'])
+  expect(vi.mocked(repo.save).mock.calls[1]![1].examDrafts['1']?.answerMutations['concurrent-q1']?.token)
+    .toBe('remote-same-value-token')
+  expect(await screen.findByRole('heading', { name: '今天继续稳稳进步' })).toBeInTheDocument()
+})
+
+test.each(['resolve', 'reject'] as const)(
+  'explicitly abandons an orphan local answer and reloads a remote replacement: %s',
+  async (outcome) => {
+    const user = userEvent.setup()
+    const initial = createEmptyState('2026-08-09T10:00:00.000Z')
+    initial.examDrafts['1'] = {
+      id: 'orphan-old', paper: 1, questionIds: ['orphan-q1'], answers: {}, answerMutations: {},
+      startedAt: initial.updatedAt, updatedAt: initial.updatedAt,
+    }
+    const remote = createEmptyState('2026-08-09T11:00:00.000Z')
+    remote.examDrafts['1'] = {
+      id: 'orphan-remote', paper: 1, questionIds: ['orphan-q1'], answers: { 'orphan-q1': ['B'] },
+      answerMutations: {
+        'orphan-q1': { updatedAt: remote.updatedAt, token: 'remote-token' },
+      },
+      startedAt: initial.updatedAt, updatedAt: remote.updatedAt,
+    }
+    const repo = createRepository(initial)
+    vi.mocked(repo.save).mockRejectedValueOnce(new Error('旧草稿保存冲突'))
+    if (outcome === 'resolve') {
+      vi.mocked(repo.load).mockResolvedValueOnce({ state: initial, version: 1 })
+        .mockResolvedValueOnce({ state: remote, version: 2 })
+    } else {
+      vi.mocked(repo.load).mockResolvedValueOnce({ state: initial, version: 1 })
+        .mockRejectedValueOnce(new Error('重新加载失败'))
+    }
+    resetQuestionBankForTests(vi.fn().mockResolvedValue({ ok: true, json: async () => [{
+      id: 'orphan-q1', paper: 1, type: 'single', number: 1, stem: '孤儿草稿恢复题',
+      options: [{ key: 'A', text: '本地选项 A' }, { key: 'B', text: '远端选项 B' }],
+      answer: ['A'],
+    } satisfies Question] }))
+    render(<MemoryRouter initialEntries={['/exam/1']}><App repository={repo} /></MemoryRouter>)
+
+    await user.click(await screen.findByRole('radio', { name: /A.*本地选项 A/ }))
+    expect(await screen.findByRole('button', { name: '重新保存' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '首页' })).toHaveAttribute('aria-disabled', 'true')
+
+    await user.click(screen.getByRole('button', { name: '放弃未保存答案并加载云端' }))
+
+    if (outcome === 'resolve') {
+      expect(await screen.findByRole('radio', { name: /B.*远端选项 B/ })).toBeChecked()
+      expect(getExamAnswerDraft(1, 'orphan-old', 'orphan-q1')).toBeUndefined()
+      expect(screen.getByRole('link', { name: '首页' })).not.toHaveAttribute('aria-disabled')
+    } else {
+      expect(await screen.findByText('重新加载失败')).toBeInTheDocument()
+      expect(screen.getByRole('radio', { name: /A.*本地选项 A/ })).toBeChecked()
+      expect(getExamAnswerDraft(1, 'orphan-old', 'orphan-q1')).toMatchObject({ status: 'failed' })
+      expect(screen.getByRole('link', { name: '首页' })).toHaveAttribute('aria-disabled', 'true')
+    }
+  },
+)
+
+test('keeps a pending exam submission on the safe route and reaches its result after success', async () => {
+  const user = userEvent.setup()
+  const state = createEmptyState('2026-08-09T10:00:00.000Z')
+  state.examDrafts['1'] = {
+    id: 'submit-success-draft', paper: 1, questionIds: ['submit-success-q1'],
+    answers: { 'submit-success-q1': ['A'] }, answerMutations: {}, startedAt: state.updatedAt, updatedAt: state.updatedAt,
+  }
+  const repo = createRepository(state)
+  const pendingSubmit = deferred<Awaited<ReturnType<StudyRepository['save']>>>()
+  vi.mocked(repo.save).mockReturnValueOnce(pendingSubmit.promise)
+  resetQuestionBankForTests(vi.fn().mockResolvedValue({ ok: true, json: async () => [{
+    id: 'submit-success-q1', paper: 1, type: 'single', number: 1, stem: '交卷成功保护题',
+    options: [{ key: 'A', text: '成功选项 A' }, { key: 'B', text: '成功选项 B' }], answer: ['A'],
+  } satisfies Question] }))
+  let navigateHistory!: NavigateFunction
+  function Harness() { navigateHistory = useNavigate(); return <App repository={repo} /> }
+  render(<MemoryRouter initialEntries={['/', '/exam/1']} initialIndex={1}><Harness /></MemoryRouter>)
+
+  await user.click(await screen.findByRole('button', { name: '交卷' }))
+  await waitFor(() => expect(repo.save).toHaveBeenCalledOnce())
+  await act(async () => navigateHistory(-1))
+
+  expect(await screen.findByRole('dialog', { name: '正在交卷' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '交卷成功保护题' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '放弃未保存答案' })).not.toBeInTheDocument()
+
+  const submitted = vi.mocked(repo.save).mock.calls[0]![1]
+  await act(async () => pendingSubmit.resolve({ state: submitted, version: 2 }))
+  expect(await screen.findByRole('heading', { name: '考试结果' })).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+test('restores a pending exam submission after Back and shows retry in place after failure', async () => {
+  const user = userEvent.setup()
+  const state = createEmptyState('2026-08-09T10:00:00.000Z')
+  state.examDrafts['1'] = {
+    id: 'submit-failure-draft', paper: 1, questionIds: ['submit-failure-q1'],
+    answers: { 'submit-failure-q1': ['A'] }, answerMutations: {}, startedAt: state.updatedAt, updatedAt: state.updatedAt,
+  }
+  const repo = createRepository(state)
+  const pendingSubmit = deferred<Awaited<ReturnType<StudyRepository['save']>>>()
+  vi.mocked(repo.save).mockReturnValueOnce(pendingSubmit.promise)
+  resetQuestionBankForTests(vi.fn().mockResolvedValue({ ok: true, json: async () => [{
+    id: 'submit-failure-q1', paper: 1, type: 'single', number: 1, stem: '交卷失败保护题',
+    options: [{ key: 'A', text: '失败选项 A' }, { key: 'B', text: '失败选项 B' }], answer: ['A'],
+  } satisfies Question] }))
+  let navigateHistory!: NavigateFunction
+  function Harness() { navigateHistory = useNavigate(); return <App repository={repo} /> }
+  render(<MemoryRouter initialEntries={['/', '/exam/1']} initialIndex={1}><Harness /></MemoryRouter>)
+
+  await user.click(await screen.findByRole('button', { name: '交卷' }))
+  await waitFor(() => expect(repo.save).toHaveBeenCalledOnce())
+  await act(async () => navigateHistory(-1))
+  expect(await screen.findByRole('dialog', { name: '正在交卷' })).toBeInTheDocument()
+
+  await act(async () => pendingSubmit.reject(new Error('交卷云端失败')))
+  expect(await screen.findByRole('button', { name: '重新交卷' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '交卷失败保护题' })).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+test('moves and traps focus inside the unsaved-answer dialog, then restores it on close', async () => {
+  const user = userEvent.setup()
+  const state = createEmptyState('2026-08-09T10:00:00.000Z')
+  state.examDrafts['1'] = {
+    id: 'keyboard-draft', paper: 1, questionIds: ['keyboard-q1'], answers: {}, answerMutations: {},
+    startedAt: state.updatedAt, updatedAt: state.updatedAt,
+  }
+  const repo = createRepository(state)
+  vi.mocked(repo.save).mockRejectedValueOnce(new Error('键盘测试保存失败'))
+  resetQuestionBankForTests(vi.fn().mockResolvedValue({ ok: true, json: async () => [{
+    id: 'keyboard-q1', paper: 1, type: 'single', number: 1, stem: '键盘保护题',
+    options: [{ key: 'A', text: '键盘选项 A' }, { key: 'B', text: '键盘选项 B' }], answer: ['A'],
+  } satisfies Question] }))
+  let navigateHistory!: NavigateFunction
+  function Harness() { navigateHistory = useNavigate(); return <App repository={repo} /> }
+  render(<MemoryRouter initialEntries={['/', '/exam/1']} initialIndex={1}><Harness /></MemoryRouter>)
+
+  await user.click(await screen.findByRole('radio', { name: /B.*键盘选项 B/ }))
+  expect(await screen.findByRole('button', { name: '重新保存' })).toBeInTheDocument()
+  await act(async () => navigateHistory(-1))
+
+  const keepSaving = await screen.findByRole('button', { name: '继续保存' })
+  const abandon = screen.getByRole('button', { name: '放弃未保存答案' })
+  await waitFor(() => expect(keepSaving).toHaveFocus())
+  await user.tab()
+  expect(abandon).toHaveFocus()
+  await user.tab()
+  expect(keepSaving).toHaveFocus()
+  await user.tab({ shift: true })
+  expect(abandon).toHaveFocus()
+  await user.click(keepSaving)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.getByRole('main', { name: '学习内容' })).toHaveFocus()
+})
+
+test('closes a stale leave dialog after the answer saves and requires a fresh navigation attempt', async () => {
+  const user = userEvent.setup()
+  const state = createEmptyState('2026-08-09T10:00:00.000Z')
+  state.examDrafts['1'] = {
+    id: 'auto-close-draft', paper: 1, questionIds: ['auto-close-q1'], answers: {}, answerMutations: {},
+    startedAt: state.updatedAt, updatedAt: state.updatedAt,
+  }
+  const repo = createRepository(state)
+  const pendingSave = deferred<Awaited<ReturnType<StudyRepository['save']>>>()
+  vi.mocked(repo.save).mockReturnValueOnce(pendingSave.promise)
+  resetQuestionBankForTests(vi.fn().mockResolvedValue({ ok: true, json: async () => [{
+    id: 'auto-close-q1', paper: 1, type: 'single', number: 1, stem: '自动关闭保护题',
+    options: [{ key: 'A', text: '自动关闭选项 A' }, { key: 'B', text: '自动关闭选项 B' }], answer: ['A'],
+  } satisfies Question] }))
+  let navigateHistory!: NavigateFunction
+  function Harness() { navigateHistory = useNavigate(); return <App repository={repo} /> }
+  render(<MemoryRouter initialEntries={['/', '/exam/1']} initialIndex={1}><Harness /></MemoryRouter>)
+
+  await user.click(await screen.findByRole('radio', { name: /A.*自动关闭选项 A/ }))
+  await waitFor(() => expect(repo.save).toHaveBeenCalledOnce())
+  await act(async () => navigateHistory(-1))
+  expect(await screen.findByRole('dialog', { name: '有答案尚未保存' })).toBeInTheDocument()
+
+  const saved = vi.mocked(repo.save).mock.calls[0]![1]
+  await act(async () => pendingSave.resolve({ state: saved, version: 2 }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(screen.getByRole('heading', { name: '自动关闭保护题' })).toBeInTheDocument()
+
+  await user.click(screen.getByRole('link', { name: '首页' }))
+  expect(await screen.findByRole('heading', { name: '今天继续稳稳进步' })).toBeInTheDocument()
 })
 
 test('turns missing production configuration into a recovery view', async () => {
