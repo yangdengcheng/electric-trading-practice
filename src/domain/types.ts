@@ -7,7 +7,7 @@ export interface QuestionOption {
 
 export interface Question {
   id: string
-  paper: string
+  paper: number
   type: QuestionType
   number: number
   stem: string
@@ -26,7 +26,7 @@ export interface QuestionProgress {
 }
 
 export interface PracticeCursor {
-  paper: string
+  paper: number
   questionIds: string[]
   currentQuestionIndex: number
   updatedAt: string
@@ -34,7 +34,7 @@ export interface PracticeCursor {
 
 export interface ExamDraft {
   id: string
-  paper: string
+  paper: number
   questionIds: string[]
   answers: Record<string, string[]>
   startedAt: string
@@ -50,14 +50,14 @@ export interface ExamTypeStats {
 
 export interface ExamResult {
   id: string
-  paper: string
+  paper: number
   total: number
   answered: number
   correct: number
   percentage: number
   perType: Record<QuestionType, ExamTypeStats>
   wrongQuestionIds: string[]
-  completedAt: string
+  submittedAt: string
 }
 
 export interface StudyState {
