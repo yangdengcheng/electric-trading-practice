@@ -7,6 +7,9 @@ from pathlib import Path
 EXPECTED_PAPERS = set(range(1, 11))
 EXPECTED_TYPE_COUNTS = {"single": 100, "multiple": 30, "judgment": 40}
 EXPECTED_QUESTION_COUNT = 1700
+REQUIRED_FIELDS = {"id", "paper", "type", "number", "stem", "options", "answer"}
+ALLOWED_OPTION_KEYS = set("ABCDEF")
+FORBIDDEN_CONTENT_TOKENS = {"称名位单名姓号证考准区地"}
 
 
 def _issue(code, message, question_id=None):
@@ -15,8 +18,29 @@ def _issue(code, message, question_id=None):
 
 def validate_bank(questions):
     """Return deterministic structural issues for a generated question bank."""
+    if not isinstance(questions, list):
+        return [
+            _issue("invalid-root", "question bank root must be a list")
+        ]
+
     issues = []
-    papers = {question.get("paper") for question in questions}
+    records = []
+    for index, question in enumerate(questions):
+        if not isinstance(question, dict):
+            issues.append(
+                _issue(
+                    "invalid-record",
+                    f"question at index {index} must be an object",
+                )
+            )
+            continue
+        records.append(question)
+
+    papers = {
+        question.get("paper")
+        for question in records
+        if type(question.get("paper")) is int
+    }
     if papers != EXPECTED_PAPERS:
         issues.append(
             _issue(
@@ -34,7 +58,10 @@ def validate_bank(questions):
         )
 
     by_paper_type = Counter(
-        (question.get("paper"), question.get("type")) for question in questions
+        (question.get("paper"), question.get("type"))
+        for question in records
+        if type(question.get("paper")) is int
+        and isinstance(question.get("type"), str)
     )
     for paper in range(1, 11):
         paper_count = sum(
@@ -59,7 +86,11 @@ def validate_bank(questions):
                     )
                 )
 
-    ids = Counter(question.get("id") for question in questions)
+    ids = Counter(
+        question.get("id")
+        for question in records
+        if isinstance(question.get("id"), str) and question.get("id")
+    )
     duplicate_ids = sorted(
         (question_id for question_id, count in ids.items() if count > 1),
         key=lambda value: str(value),
@@ -74,16 +105,125 @@ def validate_bank(questions):
         )
 
     numbers = defaultdict(list)
-    for question in questions:
+    for question in records:
         question_id = question.get("id")
+        if not isinstance(question_id, str):
+            question_id = None
+
+        if set(question) != REQUIRED_FIELDS:
+            issues.append(
+                _issue(
+                    "invalid-record",
+                    "question fields must be exactly id, paper, type, number, stem, options, answer",
+                    question_id,
+                )
+            )
+
+        paper = question.get("paper")
+        question_type = question.get("type")
+        number = question.get("number")
         stem = question.get("stem")
+        known_type = (
+            isinstance(question_type, str)
+            and question_type in EXPECTED_TYPE_COUNTS
+        )
+        scalar_fields_valid = (
+            isinstance(question.get("id"), str)
+            and bool(question.get("id"))
+            and type(paper) is int
+            and paper > 0
+            and known_type
+            and type(number) is int
+            and number > 0
+            and isinstance(stem, str)
+            and isinstance(question.get("options"), list)
+            and isinstance(question.get("answer"), list)
+        )
+        if not scalar_fields_valid:
+            issues.append(
+                _issue(
+                    "invalid-record",
+                    "required question fields have invalid types or values",
+                    question_id,
+                )
+            )
+
+        if (
+            isinstance(question.get("id"), str)
+            and type(paper) is int
+            and known_type
+            and type(number) is int
+        ):
+            expected_id = f"paper-{paper}-{question_type}-{number}"
+            if question["id"] != expected_id:
+                issues.append(
+                    _issue(
+                        "invalid-id",
+                        f"expected canonical id {expected_id}",
+                        question_id,
+                    )
+                )
+
         if not isinstance(stem, str) or not stem.strip():
             issues.append(_issue("missing-stem", "question stem is empty", question_id))
 
+        options = question.get("options")
+        option_keys = set()
+        options_valid = isinstance(options, list)
+        if options_valid:
+            for option in options:
+                if (
+                    not isinstance(option, dict)
+                    or set(option) != {"key", "text"}
+                    or not isinstance(option.get("key"), str)
+                    or option.get("key") not in ALLOWED_OPTION_KEYS
+                    or not isinstance(option.get("text"), str)
+                    or not option.get("text", "").strip()
+                    or option.get("key") in option_keys
+                ):
+                    options_valid = False
+                    continue
+                option_keys.add(option["key"])
+        if not options_valid:
+            issues.append(
+                _issue(
+                    "invalid-options",
+                    "options must be objects with unique A-F keys and nonblank text",
+                    question_id,
+                )
+            )
+
         answer = question.get("answer")
-        question_type = question.get("type")
-        required_count = 2 if question_type == "multiple" else 1
-        if not isinstance(answer, list) or len(answer) < required_count:
+        answer_is_list = isinstance(answer, list)
+        answer_keys = (
+            answer
+            if answer_is_list
+            and all(isinstance(key, str) for key in answer)
+            else []
+        )
+        distinct_answers = set(answer_keys)
+        answer_structure_valid = (
+            answer_is_list
+            and len(answer_keys) == len(answer)
+            and all(key in ALLOWED_OPTION_KEYS for key in answer_keys)
+            and len(distinct_answers) == len(answer_keys)
+        )
+        if question_type == "multiple":
+            cardinality_valid = len(distinct_answers) >= 2
+        elif question_type in ("single", "judgment"):
+            cardinality_valid = len(distinct_answers) == 1
+        else:
+            cardinality_valid = False
+        if not answer_structure_valid or not cardinality_valid:
+            issues.append(
+                _issue(
+                    "invalid-answer",
+                    "answer must contain unique A-F keys with valid type cardinality",
+                    question_id,
+                )
+            )
+        if not answer_is_list or not cardinality_valid:
+            required_count = 2 if question_type == "multiple" else 1
             issues.append(
                 _issue(
                     "missing-answer",
@@ -91,22 +231,8 @@ def validate_bank(questions):
                     question_id,
                 )
             )
-        elif question_type in {"single", "judgment"} and len(answer) != 1:
-            issues.append(
-                _issue(
-                    "missing-answer",
-                    f"{question_type} question requires exactly one answer",
-                    question_id,
-                )
-            )
-
-        option_keys = {
-            option.get("key")
-            for option in question.get("options", [])
-            if isinstance(option, dict)
-        }
-        if isinstance(answer, list):
-            missing_options = sorted(set(answer) - option_keys)
+        if answer_structure_valid:
+            missing_options = sorted(distinct_answers - option_keys)
             if missing_options:
                 issues.append(
                     _issue(
@@ -116,9 +242,29 @@ def validate_bank(questions):
                     )
                 )
 
-        key = (question.get("paper"), question_type)
-        number = question.get("number")
-        if isinstance(number, int):
+        contains_noise = isinstance(stem, str) and any(
+            token in stem for token in FORBIDDEN_CONTENT_TOKENS
+        )
+        if isinstance(options, list):
+            contains_noise = contains_noise or any(
+                isinstance(option, dict)
+                and isinstance(option.get("text"), str)
+                and any(
+                    token in option["text"] for token in FORBIDDEN_CONTENT_TOKENS
+                )
+                for option in options
+            )
+        if contains_noise:
+            issues.append(
+                _issue(
+                    "content-noise",
+                    "question contains known PDF form noise",
+                    question_id,
+                )
+            )
+
+        key = (paper, question_type)
+        if type(paper) is int and known_type and type(number) is int:
             numbers[key].append(number)
 
     for paper in range(1, 11):
@@ -141,8 +287,12 @@ def main(argv=None):
     parser.add_argument("bank", type=Path)
     args = parser.parse_args(argv)
 
-    with args.bank.open(encoding="utf-8") as stream:
-        questions = json.load(stream)
+    try:
+        with args.bank.open(encoding="utf-8") as stream:
+            questions = json.load(stream)
+    except (OSError, json.JSONDecodeError) as error:
+        print(f"invalid-root: unable to read question bank: {error}")
+        return 1
     issues = validate_bank(questions)
     if issues:
         for issue in issues:

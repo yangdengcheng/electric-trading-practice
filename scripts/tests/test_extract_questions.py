@@ -157,6 +157,47 @@ B、30 分钟
 
         self.assertEqual(parse_questions(text)[0]["id"], "paper-1-single-1")
 
+    def test_ignores_exact_standalone_form_noise_after_an_option(self):
+        text = """一、单选题
+1、系统边际电价是（）。
+A、节点边际电价
+B、系统边际电价
+称名位单名姓号证考准区地
+【参考答案】B
+"""
+
+        question = parse_questions(text)[0]
+
+        self.assertEqual(
+            question["options"][-1], {"key": "B", "text": "系统边际电价"}
+        )
+
+    def test_ignores_real_form_noise_extracted_as_exact_character_sequence(self):
+        text = """一、单选题
+1、系统边际电价是（）。
+A、节点边际电价
+B、系统边际电价
+称
+名
+位
+单
+名
+姓
+号
+证
+考
+准
+区
+地
+【参考答案】B
+"""
+
+        question = parse_questions(text)[0]
+
+        self.assertEqual(
+            question["options"][-1], {"key": "B", "text": "系统边际电价"}
+        )
+
 
 class GenerateQuestionsTests(unittest.TestCase):
     @staticmethod

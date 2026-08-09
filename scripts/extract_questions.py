@@ -16,6 +16,8 @@ OPTION_RE = re.compile(r"^([A-F])[、.]\s*(.*)$")
 ANSWER_RE = re.compile(r"【参考答案】\s*([A-F]+)")
 PAGE_NOISE_RE = re.compile(r"^第\s*\d+\s*页$")
 PAPER_NUMBER_RE = re.compile(r"第(\d+)套")
+FORM_NOISE_LINES = {"称名位单名姓号证考准区地"}
+FORM_NOISE_SEQUENCE = tuple("称名位单名姓号证考准区地")
 
 
 def extract_pdf(path: str | Path) -> str:
@@ -28,6 +30,19 @@ def extract_pdf(path: str | Path) -> str:
         )
 
 
+def _content_lines(text):
+    lines = [raw_line.strip() for raw_line in text.splitlines()]
+    index = 0
+    while index < len(lines):
+        if tuple(lines[index : index + len(FORM_NOISE_SEQUENCE)]) == FORM_NOISE_SEQUENCE:
+            index += len(FORM_NOISE_SEQUENCE)
+            continue
+        line = lines[index]
+        index += 1
+        if line:
+            yield line
+
+
 def parse_questions(text: str, paper: int = 1) -> list[dict]:
     """Parse extracted question text into answered question records."""
     questions = []
@@ -35,12 +50,8 @@ def parse_questions(text: str, paper: int = 1) -> list[dict]:
     active_question = None
     active_option = None
 
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-
-        if PAGE_NOISE_RE.match(line):
+    for line in _content_lines(text):
+        if PAGE_NOISE_RE.match(line) or line in FORM_NOISE_LINES:
             continue
 
         heading_type = next(
