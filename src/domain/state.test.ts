@@ -10,6 +10,7 @@ import {
   IncompatibleStudyStateError,
   createEmptyState,
   mergeStudyStates,
+  mergeStudyStatesFromBase,
 } from './state'
 
 const early = '2026-08-09T00:00:00.000Z'
@@ -129,6 +130,58 @@ describe('mergeStudyStates', () => {
     expect(() => mergeStudyStates(state(), incompatible)).toThrow(
       'Cannot merge study state schema versions 1 and 2',
     )
+  })
+})
+
+describe('mergeStudyStatesFromBase', () => {
+  test('keeps a local draft deletion when remote only changes another key', () => {
+    const baseDraft = draft('draft', early, ['A'])
+    const base = state({ examDrafts: { draft: baseDraft }, updatedAt: early })
+    const local = state({ examDrafts: {}, updatedAt: late })
+    const remote = state({
+      examDrafts: { draft: baseDraft },
+      questionProgress: { remote: progress(middle, ['B'], ['B']) },
+      updatedAt: middle,
+    })
+
+    const merged = mergeStudyStatesFromBase(base, local, remote)
+
+    expect(merged.examDrafts).toEqual({})
+    expect(merged.questionProgress.remote).toBeDefined()
+  })
+
+  test('keeps a concurrent changed draft when it is newer than a local deletion', () => {
+    const base = state({ examDrafts: { draft: draft('draft', early, ['A']) } })
+    const local = state({ examDrafts: {}, updatedAt: middle })
+    const remote = state({
+      examDrafts: { draft: draft('draft', late, ['B']) },
+      updatedAt: late,
+    })
+
+    const merged = mergeStudyStatesFromBase(base, local, remote)
+
+    expect(merged.examDrafts.draft?.answers.q1).toEqual(['B'])
+    expect(merged.examDrafts.draft).not.toBe(remote.examDrafts.draft)
+  })
+
+  test('keeps a local deletion when it is newer than a concurrent changed draft', () => {
+    const base = state({ examDrafts: { draft: draft('draft', early, ['A']) } })
+    const local = state({ examDrafts: {}, updatedAt: late })
+    const remote = state({
+      examDrafts: { draft: draft('draft', middle, ['B']) },
+      updatedAt: middle,
+    })
+
+    expect(mergeStudyStatesFromBase(base, local, remote).examDrafts).toEqual({})
+  })
+
+  test('keeps a remote deletion when local remains unchanged', () => {
+    const baseDraft = draft('draft', early, ['A'])
+    const base = state({ examDrafts: { draft: baseDraft } })
+    const local = state({ examDrafts: { draft: baseDraft }, updatedAt: middle })
+    const remote = state({ examDrafts: {}, updatedAt: late })
+
+    expect(mergeStudyStatesFromBase(base, local, remote).examDrafts).toEqual({})
   })
 })
 

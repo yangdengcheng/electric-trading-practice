@@ -1,0 +1,154 @@
+import { describe, expect, test } from 'vitest'
+import type { StudyState } from './types'
+import { InvalidStudyStateError, decodeStudyState } from './studyStateCodec'
+
+const timestamp = '2026-08-09T00:00:00.000Z'
+
+describe('decodeStudyState', () => {
+  test('decodes and clones a complete valid study state', () => {
+    const input = validState()
+
+    const decoded = decodeStudyState(input)
+
+    expect(decoded).toEqual(input)
+    expect(decoded).not.toBe(input)
+    expect(decoded.questionProgress.q1?.lastWrongAnswer).not.toBe(
+      input.questionProgress.q1?.lastWrongAnswer,
+    )
+    expect(decoded.examDrafts.draft?.answers.q1).not.toBe(
+      input.examDrafts.draft?.answers.q1,
+    )
+  })
+
+  test.each([
+    ['an array root', []],
+    ['an incompatible schema version', { ...validState(), schemaVersion: 2 }],
+    ['a missing root field', without(validState(), 'examDrafts')],
+    ['an extra root field', { ...validState(), unexpected: true }],
+    ['a malformed root timestamp', { ...validState(), updatedAt: 'yesterday' }],
+    [
+      'an out-of-range practice paper',
+      { ...validState(), practiceByPaper: { paper1: { ...validState().practiceByPaper.paper1, paper: 11 } } },
+    ],
+    [
+      'a negative cursor index',
+      {
+        ...validState(),
+        practiceByPaper: {
+          paper1: { ...validState().practiceByPaper.paper1, currentQuestionIndex: -1 },
+        },
+      },
+    ],
+    [
+      'a non-string question id',
+      {
+        ...validState(),
+        practiceByPaper: {
+          paper1: { ...validState().practiceByPaper.paper1, questionIds: [1] },
+        },
+      },
+    ],
+    [
+      'a fractional progress counter',
+      {
+        ...validState(),
+        questionProgress: { q1: { ...validState().questionProgress.q1, attempts: 1.5 } },
+      },
+    ],
+    [
+      'a malformed lastWrongAnswer',
+      {
+        ...validState(),
+        questionProgress: { q1: { ...validState().questionProgress.q1, lastWrongAnswer: 'B' } },
+      },
+    ],
+    [
+      'a malformed draft answer',
+      {
+        ...validState(),
+        examDrafts: { draft: { ...validState().examDrafts.draft, answers: { q1: [1] } } },
+      },
+    ],
+    [
+      'a malformed exam type map',
+      {
+        ...validState(),
+        examHistory: [
+          {
+            ...validState().examHistory[0],
+            perType: { single: validState().examHistory[0]?.perType.single },
+          },
+        ],
+      },
+    ],
+    [
+      'an unsafe result counter',
+      {
+        ...validState(),
+        examHistory: [{ ...validState().examHistory[0], total: Number.MAX_SAFE_INTEGER + 1 }],
+      },
+    ],
+  ])('rejects %s with InvalidStudyStateError', (_label, input) => {
+    expect(() => decodeStudyState(input)).toThrowError(InvalidStudyStateError)
+  })
+})
+
+function validState(): StudyState {
+  return {
+    schemaVersion: 1,
+    practiceByPaper: {
+      paper1: {
+        paper: 1,
+        questionIds: ['q1'],
+        currentQuestionIndex: 0,
+        updatedAt: timestamp,
+      },
+    },
+    questionProgress: {
+      q1: {
+        attempts: 1,
+        correctAttempts: 0,
+        lastAnswer: ['B'],
+        lastWrongAnswer: ['B'],
+        lastCorrect: false,
+        isWrong: true,
+        correctStreak: 0,
+        updatedAt: timestamp,
+      },
+    },
+    examDrafts: {
+      draft: {
+        id: 'draft',
+        paper: 1,
+        questionIds: ['q1'],
+        answers: { q1: ['B'] },
+        startedAt: timestamp,
+        updatedAt: timestamp,
+      },
+    },
+    examHistory: [
+      {
+        id: 'result',
+        paper: 1,
+        total: 1,
+        answered: 1,
+        correct: 0,
+        percentage: 0,
+        perType: {
+          single: { total: 1, answered: 1, correct: 0, percentage: 0 },
+          multiple: { total: 0, answered: 0, correct: 0, percentage: 0 },
+          judgment: { total: 0, answered: 0, correct: 0, percentage: 0 },
+        },
+        wrongQuestionIds: ['q1'],
+        submittedAt: timestamp,
+      },
+    ],
+    updatedAt: timestamp,
+  }
+}
+
+function without<T extends object, K extends keyof T>(value: T, key: K): Omit<T, K> {
+  const copy = { ...value }
+  delete copy[key]
+  return copy
+}

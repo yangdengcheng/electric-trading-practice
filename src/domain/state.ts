@@ -51,6 +51,48 @@ export function mergeStudyStates(local: StudyState, remote: StudyState): StudySt
   }
 }
 
+export function mergeStudyStatesFromBase(
+  base: StudyState,
+  local: StudyState,
+  remote: StudyState,
+): StudyState {
+  assertCompatibleVersions(base, local)
+  assertCompatibleVersions(base, remote)
+
+  return {
+    schemaVersion: base.schemaVersion,
+    practiceByPaper: mergeTimestampedRecordsFromBase(
+      base.practiceByPaper,
+      local.practiceByPaper,
+      remote.practiceByPaper,
+      local.updatedAt,
+      remote.updatedAt,
+      clonePracticeCursor,
+    ),
+    questionProgress: mergeTimestampedRecordsFromBase(
+      base.questionProgress,
+      local.questionProgress,
+      remote.questionProgress,
+      local.updatedAt,
+      remote.updatedAt,
+      cloneQuestionProgress,
+    ),
+    examDrafts: mergeTimestampedRecordsFromBase(
+      base.examDrafts,
+      local.examDrafts,
+      remote.examDrafts,
+      local.updatedAt,
+      remote.updatedAt,
+      cloneExamDraft,
+    ),
+    examHistory: mergeExamHistory(local.examHistory, remote.examHistory),
+    updatedAt: newestTimestamp(
+      base.updatedAt,
+      newestTimestamp(local.updatedAt, remote.updatedAt),
+    ),
+  }
+}
+
 function mergeTimestampedRecords<T extends { updatedAt: string }>(
   local: Record<string, T>,
   remote: Record<string, T>,
@@ -76,6 +118,70 @@ function mergeTimestampedRecords<T extends { updatedAt: string }>(
   return merged
 }
 
+function mergeTimestampedRecordsFromBase<T extends { updatedAt: string }>(
+  base: Record<string, T>,
+  local: Record<string, T>,
+  remote: Record<string, T>,
+  localDeletionAt: string,
+  remoteDeletionAt: string,
+  clone: (value: T) => T,
+): Record<string, T> {
+  const merged: Record<string, T> = {}
+  const keys = new Set([
+    ...Object.keys(base),
+    ...Object.keys(local),
+    ...Object.keys(remote),
+  ])
+
+  for (const key of keys) {
+    const baseValue = base[key]
+    const localValue = local[key]
+    const remoteValue = remote[key]
+    const localChanged = !valuesEqual(baseValue, localValue)
+    const remoteChanged = !valuesEqual(baseValue, remoteValue)
+    let selected: T | undefined
+
+    if (!localChanged && !remoteChanged) {
+      selected = baseValue
+    } else if (localChanged && !remoteChanged) {
+      selected = localValue
+    } else if (!localChanged && remoteChanged) {
+      selected = remoteValue
+    } else {
+      selected = resolveConcurrentRecordChange(
+        localValue,
+        remoteValue,
+        localDeletionAt,
+        remoteDeletionAt,
+      )
+    }
+
+    if (selected !== undefined) {
+      merged[key] = clone(selected)
+    }
+  }
+
+  return merged
+}
+
+function resolveConcurrentRecordChange<T extends { updatedAt: string }>(
+  local: T | undefined,
+  remote: T | undefined,
+  localDeletionAt: string,
+  remoteDeletionAt: string,
+): T | undefined {
+  if (local === undefined) {
+    if (remote === undefined) {
+      return undefined
+    }
+    return localDeletionAt >= remote.updatedAt ? undefined : remote
+  }
+  if (remote === undefined) {
+    return local.updatedAt >= remoteDeletionAt ? local : undefined
+  }
+  return local.updatedAt >= remote.updatedAt ? local : remote
+}
+
 function mergeExamHistory(local: ExamResult[], remote: ExamResult[]): ExamResult[] {
   const byId = new Map<string, ExamResult>()
 
@@ -93,6 +199,42 @@ function mergeExamHistory(local: ExamResult[], remote: ExamResult[]): ExamResult
 
 function newestTimestamp(left: string, right: string): string {
   return left >= right ? left : right
+}
+
+function assertCompatibleVersions(left: StudyState, right: StudyState): void {
+  if (left.schemaVersion !== right.schemaVersion) {
+    throw new IncompatibleStudyStateError(left.schemaVersion, right.schemaVersion)
+  }
+}
+
+function valuesEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) {
+    return true
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((value, index) => valuesEqual(value, right[index]))
+    )
+  }
+  if (!isRecord(left) || !isRecord(right)) {
+    return false
+  }
+
+  const leftKeys = Object.keys(left)
+  const rightKeys = Object.keys(right)
+  return (
+    leftKeys.length === rightKeys.length &&
+    leftKeys.every(
+      (key) => Object.prototype.hasOwnProperty.call(right, key) && valuesEqual(left[key], right[key]),
+    )
+  )
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
 }
 
 function clonePracticeCursor(value: PracticeCursor): PracticeCursor {

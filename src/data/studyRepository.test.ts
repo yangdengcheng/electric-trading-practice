@@ -64,6 +64,36 @@ describe('study repository', () => {
     ])
   })
 
+  test('does not resurrect a locally deleted draft after a remote-only conflict', async () => {
+    const baseDraft = {
+      id: 'draft',
+      paper: 1,
+      questionIds: ['q1'],
+      answers: { q1: ['A'] },
+      startedAt: '2026-08-09T00:00:00.000Z',
+      updatedAt: '2026-08-09T00:00:00.000Z',
+    }
+    const current = stored(
+      state({ examDrafts: { draft: baseDraft }, updatedAt: '2026-08-09T00:00:00.000Z' }),
+      1,
+    )
+    const next = state({ examDrafts: {}, updatedAt: '2026-08-09T02:00:00.000Z' })
+    const remote = stored(
+      state({
+        examDrafts: { draft: baseDraft },
+        questionProgress: { remote: progress('2026-08-09T01:00:00.000Z') },
+        updatedAt: '2026-08-09T01:00:00.000Z',
+      }),
+      2,
+    )
+    const source = new FakeDataSource(remote)
+
+    const saved = await createStudyRepository(source, () => now).save(current, next)
+
+    expect(saved.state.examDrafts).toEqual({})
+    expect(saved.state.questionProgress.remote).toBeDefined()
+  })
+
   test('throws SyncConflictError after exactly three consecutive conflicts', async () => {
     const source = new FakeDataSource(stored(state(), 2))
     source.alwaysConflict = true

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createEmptyState, mergeStudyStates } from '../domain/state'
+import { createEmptyState, mergeStudyStatesFromBase } from '../domain/state'
+import { InvalidStudyStateError, decodeStudyState } from '../domain/studyStateCodec'
 import type { StudyState } from '../domain/types'
 import { getSupabaseClient } from '../lib/supabase'
 
@@ -26,6 +27,24 @@ export interface StudyStateDataSource {
     expectedVersion: number,
     nextState: StudyState,
   ): Promise<StoredStudyState>
+}
+
+export interface SupabaseStudyResult {
+  data: unknown
+  error: unknown | null
+}
+
+export interface SupabaseStudyClient {
+  from(table: string): {
+    select(columns: string): {
+      eq(column: string, value: string): {
+        maybeSingle(): PromiseLike<SupabaseStudyResult>
+      }
+    }
+  }
+  rpc(functionName: string, args: Record<string, unknown>): {
+    single(): PromiseLike<SupabaseStudyResult>
+  }
 }
 
 export class SyncError extends Error {
@@ -71,6 +90,7 @@ export function createStudyRepository(
     async save(current: LoadedState, next: StudyState): Promise<LoadedState> {
       let expectedVersion = current.version
       let candidate = next
+      let base = current.state
 
       for (let conflictCount = 0; conflictCount < MAX_CONFLICTS; conflictCount += 1) {
         try {
@@ -87,7 +107,8 @@ export function createStudyRepository(
           if (remote === null) {
             expectedVersion = 0
           } else {
-            candidate = mergeStudyStates(candidate, remote.state)
+            candidate = mergeStudyStatesFromBase(base, candidate, remote.state)
+            base = remote.state
             expectedVersion = remote.version
           }
         }
@@ -123,7 +144,7 @@ export function createStudyRepository(
 }
 
 export function createSupabaseStudyDataSource(
-  supabase: SupabaseClient = getSupabaseClient(),
+  supabase: SupabaseStudyClient = asStudyClient(getSupabaseClient()),
 ): StudyStateDataSource {
   return {
     async read(syncCode: string): Promise<StoredStudyState | null> {
@@ -147,11 +168,12 @@ export function createSupabaseStudyDataSource(
       if (syncCode !== SYNC_CODE) {
         throw new SyncError(`Unsupported sync code: ${syncCode}`)
       }
+      const validatedNext = decodeStudyState(nextState)
 
       const { data, error } = await supabase
         .rpc('save_study_state', {
           expected_version: expectedVersion,
-          next_state: nextState,
+          next_state: validatedNext,
         })
         .single()
 
@@ -180,16 +202,34 @@ async function readOrThrow(
 }
 
 function parseStoredState(value: unknown): StoredStudyState {
-  if (typeof value !== 'object' || value === null) {
-    throw new SyncError('Supabase returned an invalid study-state row.')
+  if (!isPlainObject(value)) {
+    throw new InvalidStudyStateError('$row', 'expected a plain object')
   }
 
-  const row = value as Record<string, unknown>
-  if (typeof row.version !== 'number' || typeof row.state !== 'object' || row.state === null) {
-    throw new SyncError('Supabase returned an invalid study-state row.')
+  if (!Object.prototype.hasOwnProperty.call(value, 'state')) {
+    throw new InvalidStudyStateError('$row.state', 'missing required field')
+  }
+  if (
+    typeof value.version !== 'number' ||
+    !Number.isSafeInteger(value.version) ||
+    value.version <= 0
+  ) {
+    throw new InvalidStudyStateError('$row.version', 'expected a positive safe integer')
   }
 
-  return { state: row.state as StudyState, version: row.version }
+  return { state: decodeStudyState(value.state), version: value.version }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+function asStudyClient(client: SupabaseClient): SupabaseStudyClient {
+  return client as unknown as SupabaseStudyClient
 }
 
 function isVersionConflict(error: unknown): boolean {

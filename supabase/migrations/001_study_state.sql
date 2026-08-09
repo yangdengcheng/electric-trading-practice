@@ -32,6 +32,13 @@ as $$
 declare
   current_row public.study_states%rowtype;
 begin
+  if pg_catalog.jsonb_typeof(next_state) is distinct from 'object'
+     or (next_state -> 'schemaVersion') is distinct from '1'::pg_catalog.jsonb then
+    raise exception using
+      errcode = '22023',
+      message = 'INVALID_STUDY_STATE';
+  end if;
+
   select study_states.*
   into current_row
   from public.study_states as study_states
