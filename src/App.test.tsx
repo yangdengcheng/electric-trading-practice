@@ -7,14 +7,27 @@ import { resetQuestionBankForTests } from './data/questionBank'
 import type { StudyRepository } from './data/studyRepository'
 import { createEmptyState } from './domain/state'
 import type { Question } from './domain/types'
+import { recordAttempt } from './domain/wrongAnswers'
 import { resetPracticeDraftStoreForTests } from './state/practiceDraftStore'
-import { getExamAnswerDraft, resetExamDraftStoreForTests } from './state/examDraftStore'
+import {
+  getExamAnswerDraft,
+  markExamAnswerFailed,
+  resetExamDraftStoreForTests,
+  setExamAnswerPending,
+} from './state/examDraftStore'
+import {
+  markWrongBookDraftFailed,
+  markWrongBookDraftPending,
+  resetWrongBookDraftStoreForTests,
+  setWrongBookDraftSelection,
+} from './state/wrongBookDraftStore'
 
 afterEach(() => {
   cleanup()
   resetQuestionBankForTests()
   resetPracticeDraftStoreForTests()
   resetExamDraftStoreForTests()
+  resetWrongBookDraftStoreForTests()
 })
 
 function deferred<T>() {
@@ -81,6 +94,127 @@ test('routes practice URLs to the real paper-practice page', () => {
   )
 
   expect(screen.getByRole('heading', { name: '套卷不存在' })).toBeInTheDocument()
+})
+
+test('routes wrong-answer URLs and query targets to the real wrong-book page', async () => {
+  const state = createEmptyState('2026-08-09T10:00:00.000Z')
+  const question: Question = {
+    id: 'route-wrong', paper: 4, type: 'single', number: 3, stem: '路由定位错题',
+    options: [{ key: 'A', text: '正确答案' }, { key: 'B', text: '错误答案' }], answer: ['A'],
+  }
+  state.questionProgress[question.id] = recordAttempt(undefined, ['B'], false, 'exam', state.updatedAt)
+  resetQuestionBankForTests(vi.fn().mockResolvedValue({ ok: true, json: vi.fn().mockResolvedValue([question]) }))
+
+  render(
+    <MemoryRouter initialEntries={['/wrong-answers?questionId=route-wrong']}>
+      <App repository={createRepository(state)} />
+    </MemoryRouter>,
+  )
+
+  expect(await screen.findByRole('heading', { name: '路由定位错题' })).toBeInTheDocument()
+  expect(screen.getByText('本人上次错误答案：B：错误答案')).toBeInTheDocument()
+})
+
+test.each(['resolve', 'reject'] as const)(
+  'guards pending wrong-book history until the save settles: %s',
+  async (outcome) => {
+  const user = userEvent.setup()
+  const state = createEmptyState('2026-08-09T10:00:00.000Z')
+  const question: Question = {
+    id: 'pending-wrong', paper: 1, type: 'single', number: 1, stem: '待保存错题',
+    options: [{ key: 'A', text: '正确' }, { key: 'B', text: '错误' }], answer: ['A'],
+  }
+  state.questionProgress[question.id] = recordAttempt(undefined, ['B'], false, 'exam', state.updatedAt)
+  const pendingSave = deferred<Awaited<ReturnType<StudyRepository['save']>>>()
+  const repository = createRepository(state)
+  vi.mocked(repository.save).mockReturnValueOnce(pendingSave.promise)
+  resetQuestionBankForTests(vi.fn().mockResolvedValue({ ok: true, json: vi.fn().mockResolvedValue([question]) }))
+  let navigateHistory!: NavigateFunction
+  function WrongHistoryHarness() {
+    navigateHistory = useNavigate()
+    return <App repository={repository} />
+  }
+  render(
+    <MemoryRouter initialEntries={['/', '/wrong-answers']} initialIndex={1}>
+      <WrongHistoryHarness />
+    </MemoryRouter>,
+  )
+
+  await user.click(await screen.findByRole('button', { name: '复习模式' }))
+  await user.click(screen.getByRole('radio', { name: /B.*错误/ }))
+  await user.click(screen.getByRole('button', { name: '确认答案' }))
+  await waitFor(() => expect(repository.save).toHaveBeenCalledOnce())
+  await act(async () => navigateHistory(-1))
+  expect(await screen.findByRole('heading', { name: '正在保存错题' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '待保存错题' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '继续等待' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /放弃/ })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '复习模式' })).toBeDisabled()
+  expect(screen.getByRole('combobox', { name: '按套卷筛选' })).toBeDisabled()
+  expect(screen.getByRole('link', { name: '首页' })).toHaveAttribute('aria-disabled', 'true')
+  const beforeUnload = new Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(beforeUnload)
+  expect(beforeUnload.defaultPrevented).toBe(true)
+
+  await act(async () => {
+    if (outcome === 'resolve') {
+      pendingSave.resolve({ state: vi.mocked(repository.save).mock.calls[0]![1], version: 2 })
+    } else {
+      pendingSave.reject(new Error('强制守卫后失败'))
+    }
+  })
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  if (outcome === 'reject') {
+    await user.click(screen.getByRole('button', { name: '复习模式' }))
+    expect(screen.getByRole('radio', { name: /B.*错误/ })).toBeChecked()
+    expect(await screen.findByRole('button', { name: '重新保存' })).toBeInTheDocument()
+  } else {
+    expect(screen.getByRole('button', { name: '查看模式' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: '重新保存' })).not.toBeInTheDocument()
+  }
+  expect(screen.getByRole('link', { name: '首页' })).not.toHaveAttribute('aria-disabled', 'true')
+  await user.click(screen.getByRole('link', { name: '首页' }))
+  expect(await screen.findByRole('link', { name: /开始第 1 套/ })).toBeInTheDocument()
+  },
+)
+
+test('gives a pending wrong-book save priority over a dirty exam draft', async () => {
+  const state = createEmptyState('2026-08-09T10:00:00.000Z')
+  const question: Question = {
+    id: 'priority-wrong', paper: 1, type: 'single', number: 1, stem: '错题保存优先级',
+    options: [{ key: 'A', text: '正确' }, { key: 'B', text: '错误' }], answer: ['A'],
+  }
+  state.questionProgress[question.id] = recordAttempt(undefined, ['B'], false, 'exam', state.updatedAt)
+  resetQuestionBankForTests(vi.fn().mockResolvedValue({ ok: true, json: vi.fn().mockResolvedValue([question]) }))
+  setExamAnswerPending(1, 'dirty-exam', 'exam-question', ['A'], vi.fn().mockResolvedValue(undefined))
+  markExamAnswerFailed(1, 'dirty-exam', 'exam-question', '考试答案保存失败')
+  setWrongBookDraftSelection(question.id, ['B'], state.questionProgress[question.id]!.updatedAt)
+  markWrongBookDraftPending(question.id)
+  const repository = createRepository(state)
+  let navigateHistory!: NavigateFunction
+  function PriorityHarness() {
+    navigateHistory = useNavigate()
+    return <App repository={repository} />
+  }
+
+  render(
+    <MemoryRouter initialEntries={['/wrong-answers']}>
+      <PriorityHarness />
+    </MemoryRouter>,
+  )
+
+  expect(await screen.findByRole('heading', { name: '错题保存优先级' })).toBeInTheDocument()
+  await act(async () => navigateHistory('/'))
+  expect(await screen.findByRole('heading', { name: '正在保存错题' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /放弃/ })).not.toBeInTheDocument()
+
+  act(() => markWrongBookDraftFailed(question.id, '错题答案保存失败'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(screen.getByRole('heading', { name: '错题保存优先级' })).toBeInTheDocument()
+
+  await act(async () => navigateHistory('/'))
+  expect(await screen.findByRole('heading', { name: '有答案尚未保存' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '放弃未保存答案' })).toBeInTheDocument()
 })
 
 test('shows a completed practice cursor as completed on the integrated home route', async () => {

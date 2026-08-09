@@ -16,6 +16,7 @@ import {
 import type { StudyState } from '../domain/types'
 import { clearAllExamDrafts } from './examDraftStore'
 import { clearAllPracticeDrafts } from './practiceDraftStore'
+import { clearAllWrongBookDrafts } from './wrongBookDraftStore'
 
 export interface StudyContextValue {
   loaded: boolean
@@ -174,6 +175,7 @@ export function StudyProvider({ children, repository }: StudyProviderProps) {
       const next = await repo.reset()
       clearAllExamDrafts()
       clearAllPracticeDrafts()
+      clearAllWrongBookDrafts()
       return next
     }),
     [enqueueMutation],

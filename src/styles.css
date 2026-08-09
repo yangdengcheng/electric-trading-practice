@@ -422,6 +422,134 @@ textarea {
   gap: 1rem;
 }
 
+.wrong-book-page {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+}
+
+.wrong-book-header,
+.wrong-book-question__context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.wrong-book-header p,
+.wrong-book-header h1,
+.wrong-book-mastered p,
+.wrong-book-mastered h1,
+.wrong-book-empty p,
+.wrong-book-empty h2 {
+  margin: 0;
+}
+
+.wrong-book-header p {
+  color: #668074;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.wrong-book-header h1 {
+  color: #173f31;
+  font-size: clamp(1.5rem, 7vw, 2rem);
+}
+
+.wrong-book-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.wrong-book-filters label {
+  display: grid;
+  gap: 0.35rem;
+  color: #526d60;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.wrong-book-filters select {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid #bed4c5;
+  border-radius: 0.8rem;
+  padding: 0 0.65rem;
+  color: #214d3a;
+  background: #fff;
+}
+
+.wrong-book-mode {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem;
+  border-radius: 0.85rem;
+  padding: 0.25rem;
+  background: #e8f0ea;
+}
+
+.wrong-book-mode button {
+  min-height: 44px;
+  border: 0;
+  border-radius: 0.7rem;
+  color: #506a5e;
+  background: transparent;
+  font-weight: 800;
+}
+
+.wrong-book-mode button[aria-pressed="true"] {
+  color: #173f31;
+  background: #fff;
+  box-shadow: 0 2px 8px rgb(23 63 49 / 10%);
+}
+
+.wrong-book-question {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.wrong-book-question__context {
+  color: #526d60;
+  font-size: 0.88rem;
+}
+
+.wrong-book-answer-summary {
+  display: grid;
+  gap: 0.3rem;
+  border-radius: 0.9rem;
+  padding: 0.85rem 1rem;
+  color: #214d3a;
+  background: #edf7f0;
+  font-weight: 700;
+}
+
+.wrong-book-submit {
+  width: 100%;
+  margin-top: 0;
+}
+
+.wrong-book-filter-empty,
+.wrong-book-empty,
+.wrong-book-mastered {
+  border: 1px solid #d4e3d9;
+  border-radius: 1.25rem;
+  padding: 1.25rem;
+  text-align: center;
+  background: #fff;
+}
+
+.wrong-book-empty,
+.wrong-book-mastered {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.wrong-book-mastered .button {
+  justify-self: center;
+}
+
 .practice-header {
   display: flex;
   min-width: 0;

@@ -6,16 +6,14 @@ import PracticePage from './pages/PracticePage'
 import ExamPage from './pages/ExamPage'
 import ExamResultPage from './pages/ExamResultPage'
 import ExamSetupPage from './pages/ExamSetupPage'
+import WrongAnswersPage from './pages/WrongAnswersPage'
 import { StudyProvider } from './state/StudyProvider'
 
 interface AppProps {
   repository?: StudyRepository
 }
 
-const placeholders = {
-  wrongAnswers: '错题本',
-  settings: '设置',
-}
+const placeholders = { settings: '设置' }
 
 export default function App({ repository }: AppProps) {
   return (
@@ -33,7 +31,7 @@ export default function App({ repository }: AppProps) {
           />
           <Route
             path="/wrong-answers"
-            element={<PlaceholderPage title={placeholders.wrongAnswers} />}
+            element={<WrongAnswersPage />}
           />
           <Route path="/settings" element={<PlaceholderPage title={placeholders.settings} />} />
           <Route path="*" element={<NotFoundPage />} />

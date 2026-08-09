@@ -16,6 +16,11 @@ import {
   hasUnsavedExamAnswers,
   subscribeExamDraftStore,
 } from '../state/examDraftStore'
+import {
+  getWrongBookDraftStoreRevision,
+  hasPendingWrongBookDrafts,
+  subscribeWrongBookDraftStore,
+} from '../state/wrongBookDraftStore'
 
 interface AppShellProps {
   children: ReactNode | ((location?: string) => ReactNode)
@@ -41,6 +46,7 @@ export default function AppShell({ children }: AppShellProps) {
   const dialogWasOpenRef = useRef(false)
   const safeLocationRef = useRef(`${pathname}${search}`)
   const [blockedLocation, setBlockedLocation] = useState<string | null>(null)
+  const [blockedByWrongBook, setBlockedByWrongBook] = useState(false)
   const [discarding, setDiscarding] = useState(false)
   const [discardError, setDiscardError] = useState<string | null>(null)
   useSyncExternalStore(
@@ -48,10 +54,16 @@ export default function AppShell({ children }: AppShellProps) {
     getExamDraftStoreRevision,
     getExamDraftStoreRevision,
   )
+  useSyncExternalStore(
+    subscribeWrongBookDraftStore,
+    getWrongBookDraftStoreRevision,
+    getWrongBookDraftStoreRevision,
+  )
   const hasUnsavedExamDraft = hasUnsavedExamAnswers()
-  const navigationLocked = saving || hasUnsavedExamDraft
+  const wrongBookPending = hasPendingWrongBookDrafts()
+  const navigationLocked = saving || hasUnsavedExamDraft || wrongBookPending
   const savingExam = saving && /^\/exam\/(?:[1-9]|10)(?:[/?]|$)/.test(safeLocationRef.current)
-  const spaNavigationLocked = savingExam || hasUnsavedExamDraft
+  const spaNavigationLocked = wrongBookPending || savingExam || hasUnsavedExamDraft
   const currentLocation = `${pathname}${search}`
   const safePaperMatch = safeLocationRef.current.match(/^\/exam\/([1-9]|10)(?:[/?]|$)/)
   const safePaper = safePaperMatch === null ? null : Number(safePaperMatch[1])
@@ -64,16 +76,24 @@ export default function AppShell({ children }: AppShellProps) {
   const isAllowedCommittedExamResult = safeSubmission?.status === 'succeeded'
     && pathname === `/exam-result/${encodeURIComponent(safeSubmission.resultId)}`
     && (state?.examHistory.some(({ id }) => id === safeSubmission.resultId) ?? false)
+  const allowedCommittedExamNavigation = !wrongBookPending && isAllowedCommittedExamResult
 
   useEffect(() => {
     mainRef.current?.focus({ preventScroll: true })
   }, [pathname])
 
   useEffect(() => {
-    if (!spaNavigationLocked || isAllowedCommittedExamResult) {
+    if (blockedByWrongBook && !wrongBookPending) {
+      setBlockedLocation(null)
+      setBlockedByWrongBook(false)
+      setDiscardError(null)
+      return
+    }
+    if (!spaNavigationLocked || allowedCommittedExamNavigation) {
       safeLocationRef.current = currentLocation
       if (blockedLocation !== null) {
         setBlockedLocation(null)
+        setBlockedByWrongBook(false)
         setDiscardError(null)
       }
       return
@@ -81,11 +101,12 @@ export default function AppShell({ children }: AppShellProps) {
     if (currentLocation !== safeLocationRef.current) {
       if (blockedLocation === null) {
         setBlockedLocation(currentLocation)
+        setBlockedByWrongBook(wrongBookPending)
         setDiscardError(null)
       }
       navigate(safeLocationRef.current, { replace: navigationType !== 'POP' })
     }
-  }, [blockedLocation, currentLocation, isAllowedCommittedExamResult, navigate, navigationType, spaNavigationLocked])
+  }, [allowedCommittedExamNavigation, blockedByWrongBook, blockedLocation, currentLocation, navigate, navigationType, spaNavigationLocked, wrongBookPending])
 
   useEffect(() => {
     if (blockedLocation !== null) {
@@ -153,8 +174,9 @@ export default function AppShell({ children }: AppShellProps) {
   }
 
   const submissionOnly = blockedLocation !== null && savingExam && !hasUnsavedExamDraft
+  const wrongBookWaitOnly = blockedLocation !== null && blockedByWrongBook
   const guardedContentLocation = spaNavigationLocked
-    && !isAllowedCommittedExamResult
+    && !allowedCommittedExamNavigation
     && currentLocation !== safeLocationRef.current
     ? safeLocationRef.current
     : undefined
@@ -212,14 +234,16 @@ export default function AppShell({ children }: AppShellProps) {
             aria-labelledby="navigation-guard-heading"
             onKeyDown={trapDialogFocus}
           >
-            <h2 id="navigation-guard-heading">{submissionOnly ? '正在交卷' : '有答案尚未保存'}</h2>
-            <p>{submissionOnly
+            <h2 id="navigation-guard-heading">{wrongBookWaitOnly ? '正在保存错题' : submissionOnly ? '正在交卷' : '有答案尚未保存'}</h2>
+            <p>{wrongBookWaitOnly
+              ? '错题答案正在同步到云端，请等待完成。'
+              : submissionOnly
               ? '交卷正在同步到云端，请等待完成。'
               : '请继续保存，或明确放弃这次未保存的答案后再离开。'}</p>
             {discardError ? <p className="practice-save-error" role="alert">{discardError}</p> : null}
             <div className="practice-actions">
-              <button ref={continueButtonRef} className="button button--secondary" type="button" disabled={discarding} onClick={() => setBlockedLocation(null)}>{submissionOnly ? '继续等待' : '继续保存'}</button>
-              {!submissionOnly ? <button ref={abandonButtonRef} className="button button--primary" type="button" disabled={discarding} onClick={() => void abandonAndLeave()}>{discarding ? '正在放弃…' : '放弃未保存答案'}</button> : null}
+              <button ref={continueButtonRef} className="button button--secondary" type="button" disabled={discarding} onClick={() => { setBlockedLocation(null); setBlockedByWrongBook(false) }}>{wrongBookWaitOnly || submissionOnly ? '继续等待' : '继续保存'}</button>
+              {!wrongBookWaitOnly && !submissionOnly ? <button ref={abandonButtonRef} className="button button--primary" type="button" disabled={discarding} onClick={() => void abandonAndLeave()}>{discarding ? '正在放弃…' : '放弃未保存答案'}</button> : null}
             </div>
           </section>
         </div>
