@@ -1,16 +1,18 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, expect, test, vi } from 'vitest'
 import App from './App'
 import { resetQuestionBankForTests } from './data/questionBank'
 import type { StudyRepository } from './data/studyRepository'
 import { createEmptyState } from './domain/state'
 import type { Question } from './domain/types'
+import { resetPracticeDraftStoreForTests } from './state/practiceDraftStore'
 
 afterEach(() => {
   cleanup()
   resetQuestionBankForTests()
+  resetPracticeDraftStoreForTests()
 })
 
 function deferred<T>() {
@@ -149,6 +151,57 @@ test('blocks practice and global navigation while an answer save is pending', as
 
   await user.click(screen.getByRole('button', { name: '重新保存' }))
   expect(await screen.findByRole('status')).toHaveTextContent('回答正确')
+})
+
+test('recovers a failed pending answer after browser history unmounts and restores practice', async () => {
+  const user = userEvent.setup()
+  const pendingSave = deferred<Awaited<ReturnType<StudyRepository['save']>>>()
+  const repository = createRepository()
+  vi.mocked(repository.save).mockReturnValueOnce(pendingSave.promise)
+  const question: Question = {
+    id: 'history-q1',
+    paper: 1,
+    type: 'single',
+    number: 1,
+    stem: '历史恢复测试题',
+    options: [
+      { key: 'A', text: '恢复答案 A' },
+      { key: 'B', text: '恢复答案 B' },
+    ],
+    answer: ['A'],
+  }
+  resetQuestionBankForTests(
+    vi.fn().mockResolvedValue({ ok: true, json: vi.fn().mockResolvedValue([question]) }),
+  )
+  let navigateHistory!: NavigateFunction
+  function HistoryHarness() {
+    navigateHistory = useNavigate()
+    return <App repository={repository} />
+  }
+  render(
+    <MemoryRouter initialEntries={['/', '/practice/1']} initialIndex={1}>
+      <HistoryHarness />
+    </MemoryRouter>,
+  )
+
+  const selected = await screen.findByRole('radio', { name: /B.*恢复答案 B/ })
+  await user.click(selected)
+  await user.click(screen.getByRole('button', { name: '确认答案' }))
+  await waitFor(() => expect(repository.save).toHaveBeenCalledOnce())
+
+  await act(async () => navigateHistory(-1))
+  expect(await screen.findByRole('link', { name: /开始第 1 套/ })).toBeInTheDocument()
+
+  await act(async () => {
+    pendingSave.reject(new Error('历史返回后的保存失败'))
+    await Promise.resolve()
+  })
+  await act(async () => navigateHistory(1))
+
+  expect(await screen.findByRole('heading', { name: '历史恢复测试题' })).toBeInTheDocument()
+  expect(screen.getByRole('radio', { name: /B.*恢复答案 B/ })).toBeChecked()
+  expect(screen.getByRole('button', { name: '重新保存' })).toBeInTheDocument()
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
 })
 
 test('turns missing production configuration into a recovery view', async () => {

@@ -63,22 +63,40 @@ function decodePracticeCursor(value: unknown, path: string): PracticeCursor {
 
 function decodeQuestionProgress(value: unknown, path: string): QuestionProgress {
   const progress = requirePlainObject(value, path)
+  const baseKeys = [
+    'attempts',
+    'correctAttempts',
+    'lastAnswer',
+    'lastWrongAnswer',
+    'lastCorrect',
+    'isWrong',
+    'correctStreak',
+    'updatedAt',
+  ]
+  const hasPracticeAnswer = Object.prototype.hasOwnProperty.call(
+    progress,
+    'lastPracticeAnswer',
+  )
+  const hasPracticeCorrect = Object.prototype.hasOwnProperty.call(
+    progress,
+    'lastPracticeCorrect',
+  )
+  if (hasPracticeAnswer !== hasPracticeCorrect) {
+    invalid(path, 'lastPracticeAnswer and lastPracticeCorrect must both be present or both be absent')
+  }
   requireExactKeys(
     progress,
-    [
-      'attempts',
-      'correctAttempts',
-      'lastAnswer',
-      'lastWrongAnswer',
-      'lastCorrect',
-      'lastPracticeAnswer',
-      'lastPracticeCorrect',
-      'isWrong',
-      'correctStreak',
-      'updatedAt',
-    ],
+    hasPracticeAnswer
+      ? [...baseKeys, 'lastPracticeAnswer', 'lastPracticeCorrect']
+      : baseKeys,
     path,
   )
+
+  const practiceAnswerIsNull = !hasPracticeAnswer || progress.lastPracticeAnswer === null
+  const practiceCorrectIsNull = !hasPracticeCorrect || progress.lastPracticeCorrect === null
+  if (practiceAnswerIsNull !== practiceCorrectIsNull) {
+    invalid(path, 'practice snapshot answer and correctness must both be null or both be non-null')
+  }
 
   return {
     attempts: decodeCounter(progress.attempts, `${path}.attempts`),
@@ -90,11 +108,11 @@ function decodeQuestionProgress(value: unknown, path: string): QuestionProgress 
         : decodeStringArray(progress.lastWrongAnswer, `${path}.lastWrongAnswer`),
     lastCorrect: decodeBoolean(progress.lastCorrect, `${path}.lastCorrect`),
     lastPracticeAnswer:
-      progress.lastPracticeAnswer === null
+      practiceAnswerIsNull
         ? null
         : decodeStringArray(progress.lastPracticeAnswer, `${path}.lastPracticeAnswer`),
     lastPracticeCorrect:
-      progress.lastPracticeCorrect === null
+      practiceCorrectIsNull
         ? null
         : decodeBoolean(progress.lastPracticeCorrect, `${path}.lastPracticeCorrect`),
     isWrong: decodeBoolean(progress.isWrong, `${path}.isWrong`),

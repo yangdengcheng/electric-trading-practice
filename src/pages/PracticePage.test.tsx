@@ -8,6 +8,7 @@ import { createEmptyState } from '../domain/state'
 import type { Question, StudyState } from '../domain/types'
 import { recordAttempt } from '../domain/wrongAnswers'
 import { StudyProvider } from '../state/StudyProvider'
+import { resetPracticeDraftStoreForTests } from '../state/practiceDraftStore'
 import PracticePage from './PracticePage'
 
 const questions: Question[] = [
@@ -40,6 +41,7 @@ const questions: Question[] = [
 afterEach(() => {
   cleanup()
   resetQuestionBankForTests()
+  resetPracticeDraftStoreForTests()
   vi.restoreAllMocks()
 })
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import ProgressBar from '../components/ProgressBar'
 import QuestionCard, { type QuestionResult } from '../components/QuestionCard'
@@ -9,6 +9,14 @@ import { isCorrect } from '../domain/grading'
 import type { Question } from '../domain/types'
 import { recordAttempt } from '../domain/wrongAnswers'
 import { useStudy } from '../state/StudyProvider'
+import {
+  clearPracticeDraft,
+  getPracticeDraft,
+  markPracticeDraftFailed,
+  markPracticeDraftPending,
+  setPracticeDraftSelection,
+  subscribePracticeDraftStore,
+} from '../state/practiceDraftStore'
 
 interface SavedLocalResult extends QuestionResult {
   selected: string[]
@@ -32,10 +40,25 @@ function PaperPractice({ paper }: { paper: number }) {
   const [questionError, setQuestionError] = useState<Error | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [visibleIndex, setVisibleIndex] = useState<number | null>(null)
-  const [draftAnswers, setDraftAnswers] = useState<Record<string, string[]>>({})
   const [localResults, setLocalResults] = useState<Record<string, SavedLocalResult>>({})
   const [submitting, setSubmitting] = useState(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
+  const mountedRef = useRef(false)
+  const draftQuestionId =
+    questions !== null && visibleIndex !== null && visibleIndex < questions.length
+      ? questions[visibleIndex]?.id
+      : undefined
+  const practiceDraft = useSyncExternalStore(
+    subscribePracticeDraftStore,
+    () => draftQuestionId === undefined ? undefined : getPracticeDraft(paper, draftQuestionId),
+    () => undefined,
+  )
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -72,6 +95,25 @@ function PaperPractice({ paper }: { paper: number }) {
     const resumeIndex = cursor?.paper === paper ? cursor.currentQuestionIndex : 0
     setVisibleIndex(Math.min(questions.length, Math.max(0, resumeIndex)))
   }, [loaded, paper, questions, state, visibleIndex])
+
+  useEffect(() => {
+    if (state === null || questions === null || visibleIndex === null) {
+      return
+    }
+    const question = questions[visibleIndex]
+    if (question === undefined) {
+      return
+    }
+    const cursor = state.practiceByPaper[String(paper)]
+    const progress = state.questionProgress[question.id]
+    if (
+      cursor?.questionIds[visibleIndex] === question.id &&
+      visibleIndex < cursor.currentQuestionIndex &&
+      hasPracticeSnapshot(progress)
+    ) {
+      clearPracticeDraft(paper, question.id)
+    }
+  }, [paper, questions, state, visibleIndex])
 
   const retryQuestionBank = () => setLoadAttempt((attempt) => attempt + 1)
 
@@ -168,10 +210,13 @@ function PaperPractice({ paper }: { paper: number }) {
   const selected =
     localResult?.selected ??
     practiceHistory?.selected ??
-    draftAnswers[question.id] ??
+    practiceDraft?.selected ??
     []
   const result = localResult ?? practiceHistory
-  const locked = practiceHistory !== undefined || localResult !== undefined || submitting
+  const savePending = practiceDraft?.status === 'pending'
+  const saveError = practiceDraft?.status === 'failed' ? practiceDraft.saveError : null
+  const locked =
+    practiceHistory !== undefined || localResult !== undefined || submitting || savePending
   const nextIndex = Math.min(visibleIndex + 1, questions.length)
 
   const submitAnswer = async () => {
@@ -184,7 +229,7 @@ function PaperPractice({ paper }: { paper: number }) {
     const now = new Date().toISOString()
     const questionIds = questions.map(({ id }) => id)
     setSubmitting(true)
-    setSaveError(null)
+    markPracticeDraftPending(paper, question.id)
 
     try {
       await update((current) => ({
@@ -210,14 +255,23 @@ function PaperPractice({ paper }: { paper: number }) {
         },
         updatedAt: now,
       }))
-      setLocalResults((results) => ({
-        ...results,
-        [question.id]: { correct, selected: submittedAnswer },
-      }))
+      clearPracticeDraft(paper, question.id)
+      if (mountedRef.current) {
+        setLocalResults((results) => ({
+          ...results,
+          [question.id]: { correct, selected: submittedAnswer },
+        }))
+      }
     } catch {
-      setSaveError('本题保存失败，请检查网络后重试。')
+      markPracticeDraftFailed(
+        paper,
+        question.id,
+        '本题保存失败，请检查网络后重试。',
+      )
     } finally {
-      setSubmitting(false)
+      if (mountedRef.current) {
+        setSubmitting(false)
+      }
     }
   }
 
@@ -231,8 +285,7 @@ function PaperPractice({ paper }: { paper: number }) {
         selected={selected}
         locked={locked}
         onChange={(answer) => {
-          setSaveError(null)
-          setDraftAnswers((answers) => ({ ...answers, [question.id]: answer }))
+          setPracticeDraftSelection(paper, question.id, answer)
         }}
         result={result}
       />
@@ -247,7 +300,6 @@ function PaperPractice({ paper }: { paper: number }) {
           type="button"
           disabled={visibleIndex === 0 || navigationLocked}
           onClick={() => {
-            setSaveError(null)
             setVisibleIndex((index) => Math.max(0, (index ?? 1) - 1))
           }}
         >
@@ -259,7 +311,6 @@ function PaperPractice({ paper }: { paper: number }) {
             className="button button--primary"
             type="button"
             onClick={() => {
-              setSaveError(null)
               setVisibleIndex(nextIndex)
             }}
           >
@@ -269,10 +320,14 @@ function PaperPractice({ paper }: { paper: number }) {
           <button
             className="button button--primary"
             type="button"
-            disabled={selected.length === 0 || submitting}
+            disabled={selected.length === 0 || navigationLocked || savePending}
             onClick={() => void submitAnswer()}
           >
-            {submitting ? '正在保存…' : saveError === null ? '确认答案' : '重新保存'}
+            {submitting || savePending
+              ? '正在保存…'
+              : saveError === null
+                ? '确认答案'
+                : '重新保存'}
           </button>
         )}
       </div>

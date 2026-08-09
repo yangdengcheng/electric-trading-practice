@@ -29,6 +29,45 @@ describe('decodeStudyState', () => {
     expect(decodeStudyState(input).updatedAt).toBe('2026-08-09T00:00:00.000Z')
   })
 
+  test('decodes a schemaVersion 1 progress payload from before practice snapshots existed', () => {
+    const input = validState() as unknown as Record<string, unknown>
+    const questionProgress = (input.questionProgress as Record<string, Record<string, unknown>>)
+    delete questionProgress.q1?.lastPracticeAnswer
+    delete questionProgress.q1?.lastPracticeCorrect
+
+    const decoded = decodeStudyState(input)
+
+    expect(decoded.questionProgress.q1?.lastPracticeAnswer).toBeNull()
+    expect(decoded.questionProgress.q1?.lastPracticeCorrect).toBeNull()
+    expect(decoded.questionProgress.q1).toHaveProperty('lastPracticeAnswer')
+    expect(decoded.questionProgress.q1).toHaveProperty('lastPracticeCorrect')
+  })
+
+  test.each(['lastPracticeAnswer', 'lastPracticeCorrect'])(
+    'rejects a legacy progress payload with only %s present',
+    (presentField) => {
+      const input = validState() as unknown as Record<string, unknown>
+      const progress = (input.questionProgress as Record<string, Record<string, unknown>>).q1!
+      const missingField = presentField === 'lastPracticeAnswer'
+        ? 'lastPracticeCorrect'
+        : 'lastPracticeAnswer'
+      delete progress[missingField]
+
+      expect(() => decodeStudyState(input)).toThrowError(InvalidStudyStateError)
+    },
+  )
+
+  test.each([
+    { lastPracticeAnswer: null, lastPracticeCorrect: false },
+    { lastPracticeAnswer: ['B'], lastPracticeCorrect: null },
+  ])('rejects inconsistent practice snapshot pair %#', (snapshot) => {
+    const input = validState() as unknown as Record<string, unknown>
+    const progress = (input.questionProgress as Record<string, Record<string, unknown>>).q1!
+    Object.assign(progress, snapshot)
+
+    expect(() => decodeStudyState(input)).toThrowError(InvalidStudyStateError)
+  })
+
   test('preserves dangerous own map keys without mutating prototypes', () => {
     const cursor = validState().practiceByPaper.paper1
     const dangerousMap = JSON.parse(
