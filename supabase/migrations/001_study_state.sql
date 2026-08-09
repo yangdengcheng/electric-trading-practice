@@ -32,6 +32,12 @@ as $$
 declare
   current_row public.study_states%rowtype;
 begin
+  if expected_version is null or expected_version < 0 then
+    raise exception using
+      errcode = '22023',
+      message = 'INVALID_EXPECTED_VERSION';
+  end if;
+
   if pg_catalog.jsonb_typeof(next_state) is distinct from 'object'
      or (next_state -> 'schemaVersion') is distinct from '1'::pg_catalog.jsonb then
     raise exception using

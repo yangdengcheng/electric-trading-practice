@@ -16,9 +16,9 @@ export class IncompatibleStudyStateError extends Error {
 export function createEmptyState(now: string): StudyState {
   return {
     schemaVersion: 1,
-    practiceByPaper: {},
-    questionProgress: {},
-    examDrafts: {},
+    practiceByPaper: createSafeRecord(),
+    questionProgress: createSafeRecord(),
+    examDrafts: createSafeRecord(),
     examHistory: [],
     updatedAt: now,
   }
@@ -98,15 +98,15 @@ function mergeTimestampedRecords<T extends { updatedAt: string }>(
   remote: Record<string, T>,
   clone: (value: T) => T,
 ): Record<string, T> {
-  const merged: Record<string, T> = {}
+  const merged = createSafeRecord<T>()
   const keys = new Set([...Object.keys(local), ...Object.keys(remote)])
 
   for (const key of keys) {
-    const localValue = local[key]
-    const remoteValue = remote[key]
+    const localValue = getOwn(local, key)
+    const remoteValue = getOwn(remote, key)
     const selected =
       remoteValue === undefined ||
-      (localValue !== undefined && localValue.updatedAt >= remoteValue.updatedAt)
+      (localValue !== undefined && isAtLeastAsNew(localValue.updatedAt, remoteValue.updatedAt))
         ? localValue
         : remoteValue
 
@@ -126,7 +126,7 @@ function mergeTimestampedRecordsFromBase<T extends { updatedAt: string }>(
   remoteDeletionAt: string,
   clone: (value: T) => T,
 ): Record<string, T> {
-  const merged: Record<string, T> = {}
+  const merged = createSafeRecord<T>()
   const keys = new Set([
     ...Object.keys(base),
     ...Object.keys(local),
@@ -134,9 +134,9 @@ function mergeTimestampedRecordsFromBase<T extends { updatedAt: string }>(
   ])
 
   for (const key of keys) {
-    const baseValue = base[key]
-    const localValue = local[key]
-    const remoteValue = remote[key]
+    const baseValue = getOwn(base, key)
+    const localValue = getOwn(local, key)
+    const remoteValue = getOwn(remote, key)
     const localChanged = !valuesEqual(baseValue, localValue)
     const remoteChanged = !valuesEqual(baseValue, remoteValue)
     let selected: T | undefined
@@ -174,12 +174,12 @@ function resolveConcurrentRecordChange<T extends { updatedAt: string }>(
     if (remote === undefined) {
       return undefined
     }
-    return localDeletionAt >= remote.updatedAt ? undefined : remote
+    return isAtLeastAsNew(localDeletionAt, remote.updatedAt) ? undefined : remote
   }
   if (remote === undefined) {
-    return local.updatedAt >= remoteDeletionAt ? local : undefined
+    return isAtLeastAsNew(local.updatedAt, remoteDeletionAt) ? local : undefined
   }
-  return local.updatedAt >= remote.updatedAt ? local : remote
+  return isAtLeastAsNew(local.updatedAt, remote.updatedAt) ? local : remote
 }
 
 function mergeExamHistory(local: ExamResult[], remote: ExamResult[]): ExamResult[] {
@@ -187,18 +187,30 @@ function mergeExamHistory(local: ExamResult[], remote: ExamResult[]): ExamResult
 
   for (const value of [...local, ...remote]) {
     const previous = byId.get(value.id)
-    if (previous === undefined || value.submittedAt > previous.submittedAt) {
+    if (previous === undefined || isNewer(value.submittedAt, previous.submittedAt)) {
       byId.set(value.id, value)
     }
   }
 
   return [...byId.values()]
-    .sort((left, right) => right.submittedAt.localeCompare(left.submittedAt))
+    .sort((left, right) => timestampMillis(right.submittedAt) - timestampMillis(left.submittedAt))
     .map(cloneExamResult)
 }
 
 function newestTimestamp(left: string, right: string): string {
-  return left >= right ? left : right
+  return isAtLeastAsNew(left, right) ? left : right
+}
+
+function isAtLeastAsNew(left: string, right: string): boolean {
+  return timestampMillis(left) >= timestampMillis(right)
+}
+
+function isNewer(left: string, right: string): boolean {
+  return timestampMillis(left) > timestampMillis(right)
+}
+
+function timestampMillis(value: string): number {
+  return Date.parse(value)
 }
 
 function assertCompatibleVersions(left: StudyState, right: StudyState): void {
@@ -237,6 +249,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
+function getOwn<T>(record: Record<string, T>, key: string): T | undefined {
+  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined
+}
+
 function clonePracticeCursor(value: PracticeCursor): PracticeCursor {
   return { ...value, questionIds: [...value.questionIds] }
 }
@@ -250,13 +266,19 @@ function cloneQuestionProgress(value: QuestionProgress): QuestionProgress {
 }
 
 function cloneExamDraft(value: ExamDraft): ExamDraft {
+  const answers = createSafeRecord<string[]>()
+  for (const [questionId, answer] of Object.entries(value.answers)) {
+    answers[questionId] = [...answer]
+  }
   return {
     ...value,
     questionIds: [...value.questionIds],
-    answers: Object.fromEntries(
-      Object.entries(value.answers).map(([questionId, answer]) => [questionId, [...answer]]),
-    ),
+    answers,
   }
+}
+
+function createSafeRecord<T>(): Record<string, T> {
+  return Object.create(null) as Record<string, T>
 }
 
 function cloneExamResult(value: ExamResult): ExamResult {

@@ -94,6 +94,57 @@ describe('study repository', () => {
     expect(saved.state.questionProgress.remote).toBeDefined()
   })
 
+  test('advances the merge base across two conflicts before succeeding on the third write', async () => {
+    const draft = {
+      id: 'draft',
+      paper: 1,
+      questionIds: ['q1'],
+      answers: { q1: ['A'] },
+      startedAt: '2026-08-09T00:00:00.000Z',
+      updatedAt: '2026-08-09T00:00:00.000Z',
+    }
+    const base = state({ examDrafts: { draft }, updatedAt: '2026-08-09T00:00:00.000Z' })
+    const local = state({
+      examDrafts: {},
+      questionProgress: { local: progress('2026-08-09T03:00:00.000Z') },
+      updatedAt: '2026-08-09T03:00:00.000Z',
+    })
+    const remote1 = stored(
+      state({
+        examDrafts: { draft },
+        questionProgress: { transient: progress('2026-08-09T01:00:00.000Z') },
+        updatedAt: '2026-08-09T01:00:00.000Z',
+      }),
+      2,
+    )
+    const remote2 = stored(
+      state({
+        examDrafts: { draft },
+        questionProgress: { remote2: progress('2026-08-09T02:00:00.000Z') },
+        updatedAt: '2026-08-09T02:00:00.000Z',
+      }),
+      3,
+    )
+    const source = new FakeDataSource(remote1)
+    source.conflicts = [remote1, remote2]
+
+    const saved = await createStudyRepository(source, () => now).save(stored(base, 1), local)
+
+    expect(saved.version).toBe(4)
+    expect(saved.state.examDrafts).toEqual({})
+    expect(Object.keys(saved.state.questionProgress).sort()).toEqual(['local', 'remote2'])
+    expect(source.calls.filter(([operation]) => operation === 'save')).toHaveLength(3)
+  })
+
+  test('rejects an invalid current version before reaching the data source', async () => {
+    const source = new FakeDataSource(stored(state(), 1))
+
+    await expect(
+      createStudyRepository(source, () => now).save(stored(state(), -1), state()),
+    ).rejects.toThrow('Invalid expected version')
+    expect(source.calls).toEqual([])
+  })
+
   test('throws SyncConflictError after exactly three consecutive conflicts', async () => {
     const source = new FakeDataSource(stored(state(), 2))
     source.alwaysConflict = true
@@ -150,6 +201,7 @@ class FakeDataSource implements StudyStateDataSource {
   calls: Array<[operation: 'read', syncCode: string] | [operation: 'save', syncCode: string, version: number]> = []
   alwaysConflict = false
   conflictOnceWith: StoredStudyState | null = null
+  conflicts: StoredStudyState[] = []
   nextError: unknown = null
 
   constructor(row: StoredStudyState | null = null) {
@@ -175,6 +227,11 @@ class FakeDataSource implements StudyStateDataSource {
     }
     if (this.alwaysConflict) {
       this.row = stored(this.row?.state ?? state(), (this.row?.version ?? 0) + 1)
+      throw conflict()
+    }
+    const scriptedConflict = this.conflicts.shift()
+    if (scriptedConflict !== undefined) {
+      this.row = scriptedConflict
       throw conflict()
     }
     if (this.conflictOnceWith !== null) {

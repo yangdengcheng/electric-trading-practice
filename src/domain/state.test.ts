@@ -73,6 +73,42 @@ describe('mergeStudyStates', () => {
     expect(Object.keys(merged.examDrafts).sort()).toEqual(['remote', 'shared'])
   })
 
+  test('compares timestamp instants rather than their offset spelling', () => {
+    const lexicallyLaterButEarlier = '2026-08-09T01:00:00+08:00'
+    const lexicallyEarlierButLater = '2026-08-08T18:00:00.000Z'
+    const local = state({
+      updatedAt: lexicallyLaterButEarlier,
+      practiceByPaper: { shared: cursor(1, lexicallyLaterButEarlier) },
+    })
+    const remote = state({
+      updatedAt: lexicallyEarlierButLater,
+      practiceByPaper: { shared: cursor(1, lexicallyEarlierButLater) },
+    })
+
+    const merged = mergeStudyStates(local, remote)
+
+    expect(merged.updatedAt).toBe(lexicallyEarlierButLater)
+    expect(merged.practiceByPaper.shared?.updatedAt).toBe(lexicallyEarlierButLater)
+  })
+
+  test('preserves dangerous map keys in null-prototype merge results', () => {
+    const entries = ['__proto__', 'constructor', 'prototype'].map(
+      (key) => [key, cursor(1, late)] as const,
+    )
+    const local = state({ practiceByPaper: Object.fromEntries(entries) })
+
+    const merged = mergeStudyStates(local, state())
+
+    expect(Object.getPrototypeOf(merged.practiceByPaper)).toBeNull()
+    expect(Object.keys(merged.practiceByPaper).sort()).toEqual([
+      '__proto__',
+      'constructor',
+      'prototype',
+    ])
+    expect(merged.practiceByPaper.__proto__?.paper).toBe(1)
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+  })
+
   test('unions exam history, keeps the newest duplicate, and sorts newest first', () => {
     const local = state({
       examHistory: [result('duplicate', early, 20), result('local', middle, 30)],

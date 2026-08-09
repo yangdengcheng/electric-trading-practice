@@ -165,7 +165,7 @@ function decodeRecord<T>(
   decodeValue: (item: unknown, itemPath: string) => T,
 ): Record<string, T> {
   const input = requirePlainObject(value, path)
-  const decoded: Record<string, T> = {}
+  const decoded = createSafeRecord<T>()
   for (const [key, item] of Object.entries(input)) {
     decoded[key] = decodeValue(item, `${path}.${key}`)
   }
@@ -231,7 +231,11 @@ function decodeTimestamp(value: unknown, path: string): string {
   ) {
     invalid(path, 'expected a valid ISO timestamp')
   }
-  return value
+  return new Date(value).toISOString()
+}
+
+function createSafeRecord<T>(): Record<string, T> {
+  return Object.create(null) as Record<string, T>
 }
 
 function requirePlainObject(value: unknown, path: string): Record<string, unknown> {

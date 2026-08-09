@@ -20,6 +20,32 @@ describe('decodeStudyState', () => {
     )
   })
 
+  test('normalizes offset ISO timestamps to canonical UTC', () => {
+    const input = { ...validState(), updatedAt: '2026-08-09T08:00:00+08:00' }
+
+    expect(decodeStudyState(input).updatedAt).toBe('2026-08-09T00:00:00.000Z')
+  })
+
+  test('preserves dangerous own map keys without mutating prototypes', () => {
+    const cursor = validState().practiceByPaper.paper1
+    const dangerousMap = JSON.parse(
+      `{"__proto__":${JSON.stringify(cursor)},"constructor":${JSON.stringify(cursor)},"prototype":${JSON.stringify(cursor)}}`,
+    )
+    const input = { ...validState(), practiceByPaper: dangerousMap }
+
+    const decoded = decodeStudyState(input)
+
+    expect(Object.getPrototypeOf(decoded.practiceByPaper)).toBeNull()
+    expect(Object.keys(decoded.practiceByPaper).sort()).toEqual([
+      '__proto__',
+      'constructor',
+      'prototype',
+    ])
+    expect(Object.prototype.hasOwnProperty.call(decoded.practiceByPaper, '__proto__')).toBe(true)
+    expect(decoded.practiceByPaper.__proto__?.paper).toBe(1)
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+  })
+
   test.each([
     ['an array root', []],
     ['an incompatible schema version', { ...validState(), schemaVersion: 2 }],

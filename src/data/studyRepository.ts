@@ -61,6 +61,13 @@ export class SyncConflictError extends SyncError {
   }
 }
 
+export class InvalidExpectedVersionError extends SyncError {
+  constructor(version: unknown) {
+    super(`Invalid expected version: ${String(version)}`)
+    this.name = 'InvalidExpectedVersionError'
+  }
+}
+
 export function createStudyRepository(
   dataSource: StudyStateDataSource,
   clock: () => string = () => new Date().toISOString(),
@@ -88,6 +95,7 @@ export function createStudyRepository(
     },
 
     async save(current: LoadedState, next: StudyState): Promise<LoadedState> {
+      assertExpectedVersion(current.version)
       let expectedVersion = current.version
       let candidate = next
       let base = current.state
@@ -168,6 +176,7 @@ export function createSupabaseStudyDataSource(
       if (syncCode !== SYNC_CODE) {
         throw new SyncError(`Unsupported sync code: ${syncCode}`)
       }
+      assertExpectedVersion(expectedVersion)
       const validatedNext = decodeStudyState(nextState)
 
       const { data, error } = await supabase
@@ -239,6 +248,12 @@ function isVersionConflict(error: unknown): boolean {
     'code' in error &&
     error.code === '40001'
   )
+}
+
+function assertExpectedVersion(version: unknown): asserts version is number {
+  if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0) {
+    throw new InvalidExpectedVersionError(version)
+  }
 }
 
 function toSyncError(error: unknown): SyncError {

@@ -54,6 +54,18 @@ describe('Supabase study data source', () => {
     expect(client.rpcCalls).toEqual([])
   })
 
+  test.each([-1, 1.5, Number.MAX_SAFE_INTEGER + 1, Number.NaN])(
+    'rejects invalid expected version %s before calling the RPC',
+    async (version) => {
+      const client = new FluentSupabaseFake({ data: null, error: null })
+
+      await expect(
+        createSupabaseStudyDataSource(client).save(SYNC_CODE, version, validState),
+      ).rejects.toThrow('Invalid expected version')
+      expect(client.rpcCalls).toEqual([])
+    },
+  )
+
   test('calls the RPC and decodes its returned server row', async () => {
     const returned = createEmptyState('2026-08-09T01:00:00.000Z')
     const client = new FluentSupabaseFake(
