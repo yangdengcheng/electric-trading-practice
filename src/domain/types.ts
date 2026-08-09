@@ -19,6 +19,7 @@ export interface QuestionProgress {
   attempts: number
   correctAttempts: number
   lastAnswer: string[]
+  lastWrongAnswer: string[] | null
   lastCorrect: boolean
   isWrong: boolean
   correctStreak: number

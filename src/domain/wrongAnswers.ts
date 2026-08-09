@@ -6,6 +6,7 @@ const initialProgress = (): QuestionProgress => ({
   attempts: 0,
   correctAttempts: 0,
   lastAnswer: [],
+  lastWrongAnswer: null,
   lastCorrect: false,
   isWrong: false,
   correctStreak: 0,
@@ -25,12 +26,19 @@ export function recordAttempt(
     attempts: previous.attempts + 1,
     correctAttempts: previous.correctAttempts + (correct ? 1 : 0),
     lastAnswer: [...selected],
+    lastWrongAnswer:
+      previous.lastWrongAnswer === null ? null : [...previous.lastWrongAnswer],
     lastCorrect: correct,
     updatedAt: now,
   }
 
   if (!correct) {
-    return { ...next, isWrong: true, correctStreak: 0 }
+    return {
+      ...next,
+      lastWrongAnswer: [...selected],
+      isWrong: true,
+      correctStreak: 0,
+    }
   }
 
   if (source === 'wrong-book' && previous.isWrong) {

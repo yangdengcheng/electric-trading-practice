@@ -18,6 +18,10 @@ describe('grading', () => {
     expect(isCorrect(['A', 'B'], ['A', 'B', 'C'])).toBe(false)
   })
 
+  test('rejects a multiple-choice answer with an extra option', () => {
+    expect(isCorrect(['A', 'B', 'C'], ['A', 'B'])).toBe(false)
+  })
+
   test('grades judgment answers using the same exact rule', () => {
     expect(isCorrect(['true'], ['true'])).toBe(true)
     expect(isCorrect(['false'], ['true'])).toBe(false)
@@ -26,5 +30,12 @@ describe('grading', () => {
   test('normalizes duplicate selected option letters without double-counting', () => {
     expect(normalizeAnswer(['B', 'A', 'B'])).toEqual(['A', 'B'])
     expect(isCorrect(['B', 'A', 'B'], ['A', 'B'])).toBe(true)
+  })
+
+  test('normalizes without mutating the input answer', () => {
+    const answer = ['B', 'A', 'B']
+
+    expect(normalizeAnswer(answer)).toEqual(['A', 'B'])
+    expect(answer).toEqual(['B', 'A', 'B'])
   })
 })

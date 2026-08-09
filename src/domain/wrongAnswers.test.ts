@@ -13,6 +13,7 @@ describe('recordAttempt', () => {
       attempts: 1,
       correctAttempts: 0,
       lastAnswer: ['B'],
+      lastWrongAnswer: ['B'],
       lastCorrect: false,
       isWrong: true,
       correctStreak: 0,
@@ -20,18 +21,25 @@ describe('recordAttempt', () => {
     })
   })
 
-  test('keeps a wrong-book question wrong after one correct answer', () => {
-    const result = recordAttempt(wrongProgress(), ['A'], true, 'wrong-book', now)
+  test('retains the wrong answer after a correct wrong-book attempt', () => {
+    const wrong = recordAttempt(undefined, ['B'], false, 'practice', now)
+    const result = recordAttempt(wrong, ['A'], true, 'wrong-book', later)
 
     expect(result.isWrong).toBe(true)
     expect(result.correctStreak).toBe(1)
+    expect(result.lastAnswer).toEqual(['A'])
+    expect(result.lastWrongAnswer).toEqual(['B'])
+    expect(result.lastWrongAnswer).not.toBe(wrong.lastWrongAnswer)
   })
 
-  test('removes a wrong-book question after a second consecutive correct answer', () => {
-    const result = recordAttempt({ ...wrongProgress(), correctStreak: 1 }, ['A'], true, 'wrong-book', now)
+  test('removes a question after two chained correct wrong-book attempts while retaining its last wrong answer', () => {
+    const wrong = recordAttempt(undefined, ['B'], false, 'practice', now)
+    const firstReview = recordAttempt(wrong, ['A'], true, 'wrong-book', later)
+    const result = recordAttempt(firstReview, ['A'], true, 'wrong-book', '2026-08-09T00:02:00.000Z')
 
     expect(result.isWrong).toBe(false)
     expect(result.correctStreak).toBe(2)
+    expect(result.lastWrongAnswer).toEqual(['B'])
   })
 
   test('resets the mastery streak and keeps the item wrong after an incorrect wrong-book answer', () => {
@@ -54,6 +62,30 @@ describe('recordAttempt', () => {
     expect(result.correctStreak).toBe(0)
   })
 
+  test('retains the last wrong answer after correct practice and exam attempts', () => {
+    const wrong = recordAttempt(undefined, ['B'], false, 'practice', now)
+    const practice = recordAttempt(wrong, ['A'], true, 'practice', later)
+    const exam = recordAttempt(wrong, ['A'], true, 'exam', later)
+
+    expect(practice).toMatchObject({ isWrong: true, lastAnswer: ['A'], lastWrongAnswer: ['B'] })
+    expect(exam).toMatchObject({ isWrong: true, lastAnswer: ['A'], lastWrongAnswer: ['B'] })
+  })
+
+  test('replaces the last wrong answer on a later incorrect attempt', () => {
+    const wrong = recordAttempt(undefined, ['B'], false, 'practice', now)
+    const result = recordAttempt(wrong, ['C'], false, 'exam', later)
+
+    expect(result.lastWrongAnswer).toEqual(['C'])
+    expect(result.lastWrongAnswer).not.toBe(result.lastAnswer)
+    expect(wrong.lastWrongAnswer).toEqual(['B'])
+  })
+
+  test('starts with no last wrong answer after an initial correct attempt', () => {
+    const result = recordAttempt(undefined, ['A'], true, 'practice', now)
+
+    expect(result.lastWrongAnswer).toBeNull()
+  })
+
   test('updates attempt metadata immutably without mutating inputs', () => {
     const previous = wrongProgress()
     const selected = ['B', 'A']
@@ -68,6 +100,7 @@ describe('recordAttempt', () => {
     })
     expect(result).not.toBe(previous)
     expect(result.lastAnswer).not.toBe(selected)
+    expect(result.lastWrongAnswer).not.toBe(previous.lastWrongAnswer)
     expect(previous).toEqual(wrongProgress())
     expect(selected).toEqual(['B', 'A'])
   })
@@ -86,6 +119,7 @@ function wrongProgress(): QuestionProgress {
     attempts: 3,
     correctAttempts: 1,
     lastAnswer: ['B'],
+    lastWrongAnswer: ['B'],
     lastCorrect: false,
     isWrong: true,
     correctStreak: 0,
