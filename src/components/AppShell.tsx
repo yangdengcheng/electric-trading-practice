@@ -1,5 +1,5 @@
-import { NavLink } from 'react-router-dom'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
+import { NavLink, useLocation } from 'react-router-dom'
 
 interface AppShellProps {
   children: ReactNode
@@ -14,8 +14,18 @@ const navItems = [
 ]
 
 export default function AppShell({ children }: AppShellProps) {
+  const { pathname } = useLocation()
+  const mainRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    mainRef.current?.focus({ preventScroll: true })
+  }, [pathname])
+
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main-content">
+        跳到学习内容
+      </a>
       <header className="product-header">
         <div>
           <p className="product-kicker">高级工 · 云端同步</p>
@@ -26,7 +36,15 @@ export default function AppShell({ children }: AppShellProps) {
         </span>
       </header>
 
-      <main className="app-content">{children}</main>
+      <main
+        ref={mainRef}
+        className="app-content"
+        id="main-content"
+        aria-label="学习内容"
+        tabIndex={-1}
+      >
+        {children}
+      </main>
 
       <nav className="bottom-nav" aria-label="主要导航">
         {navItems.map((item) => (

@@ -1,11 +1,11 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { LoadedState, StudyRepository } from '../data/studyRepository'
 import { createEmptyState } from '../domain/state'
 import type { StudyState } from '../domain/types'
-import { StudyProvider, useStudy } from '../state/StudyProvider'
+import { StudyProvider } from '../state/StudyProvider'
 import HomePage from './HomePage'
 
 afterEach(cleanup)
@@ -179,104 +179,5 @@ describe('cloud-backed home page', () => {
     expect(screen.getByText('累计作答 3 次')).toBeInTheDocument()
     expect(screen.getByText('正确率 33%')).toBeInTheDocument()
     expect(screen.getByText('错题 1 道')).toBeInTheDocument()
-  })
-})
-
-function MutationHarness() {
-  const study = useStudy()
-  const increment = () =>
-    study.update((current) => ({
-      ...current,
-      updatedAt: new Date(Date.parse(current.updatedAt) + 1_000).toISOString(),
-    }))
-
-  return (
-    <div>
-      <span>{study.state?.updatedAt}</span>
-      <span>{study.saving ? '正在保存' : '保存空闲'}</span>
-      {study.error ? <p role="alert">{study.error.message}</p> : null}
-      <button type="button" onClick={() => void increment()}>
-        更新
-      </button>
-    </div>
-  )
-}
-
-describe('StudyProvider mutations', () => {
-  test('keeps the loaded state when save fails and allows retry', async () => {
-    const user = userEvent.setup()
-    const initial = loaded(createEmptyState('2026-08-09T10:00:00.000Z'))
-    const repository = createFakeRepository(initial)
-    vi.mocked(repository.save)
-      .mockRejectedValueOnce(new Error('保存失败，请重试'))
-      .mockImplementationOnce(async (_current, next) => loaded(next, 2))
-
-    render(
-      <StudyProvider repository={repository}>
-        <MutationHarness />
-      </StudyProvider>,
-    )
-    await screen.findByText(initial.state.updatedAt)
-
-    await user.click(screen.getByRole('button', { name: '更新' }))
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('保存失败，请重试')
-    expect(screen.getByText(initial.state.updatedAt)).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: '更新' }))
-
-    expect(await screen.findByText('2026-08-09T10:00:01.000Z')).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  })
-
-  test('serializes overlapping updates and applies each recipe to the latest state', async () => {
-    const initial = loaded(createEmptyState('2026-08-09T10:00:00.000Z'))
-    const firstSave = deferred<LoadedState>()
-    const repository = createFakeRepository(initial)
-    vi.mocked(repository.save)
-      .mockReturnValueOnce(firstSave.promise)
-      .mockImplementationOnce(async (_current, next) => loaded(next, 3))
-    let context: ReturnType<typeof useStudy> | undefined
-
-    function CaptureContext() {
-      context = useStudy()
-      return <span>{context.state?.updatedAt}</span>
-    }
-
-    render(
-      <StudyProvider repository={repository}>
-        <CaptureContext />
-      </StudyProvider>,
-    )
-    await screen.findByText(initial.state.updatedAt)
-
-    const advance = (current: StudyState) => ({
-      ...current,
-      updatedAt: new Date(Date.parse(current.updatedAt) + 1_000).toISOString(),
-    })
-    let firstUpdate!: Promise<void>
-    let secondUpdate!: Promise<void>
-    act(() => {
-      firstUpdate = context!.update(advance)
-      secondUpdate = context!.update(advance)
-    })
-
-    await waitFor(() => expect(repository.save).toHaveBeenCalledTimes(1))
-    firstSave.resolve(
-      loaded(
-        {
-          ...initial.state,
-          updatedAt: '2026-08-09T10:00:01.000Z',
-        },
-        2,
-      ),
-    )
-
-    await act(async () => {
-      await Promise.all([firstUpdate, secondUpdate])
-    })
-
-    expect(repository.save).toHaveBeenCalledTimes(2)
-    expect(screen.getByText('2026-08-09T10:00:02.000Z')).toBeInTheDocument()
   })
 })

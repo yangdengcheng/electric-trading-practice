@@ -58,6 +58,25 @@ textarea {
   box-shadow: 0 0 40px rgb(24 53 42 / 8%);
 }
 
+.skip-link {
+  position: fixed;
+  z-index: 20;
+  top: 0.5rem;
+  left: 0.5rem;
+  min-height: 44px;
+  padding: 0.7rem 1rem;
+  border-radius: 0.75rem;
+  background: #fff;
+  color: #173f31;
+  font-weight: 800;
+  text-decoration: none;
+  transform: translateY(-150%);
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
 .product-header {
   display: flex;
   align-items: center;
@@ -338,6 +357,18 @@ textarea {
   margin: 0.4rem 0 0;
   color: #87524d;
   overflow-wrap: anywhere;
+}
+
+.error-view details {
+  margin-top: 0.75rem;
+  color: #87524d;
+  text-align: left;
+}
+
+.error-view summary {
+  min-height: 44px;
+  cursor: pointer;
+  font-weight: 700;
 }
 
 .error-view--compact {

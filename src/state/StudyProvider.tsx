@@ -36,12 +36,19 @@ const StudyContext = createContext<StudyContextValue | null>(null)
 export function StudyProvider({ children, repository }: StudyProviderProps) {
   const repositoryRef = useRef<StudyRepository | undefined>(repository)
   const snapshotRef = useRef<LoadedState | null>(null)
-  const mutationTailRef = useRef<Promise<void>>(Promise.resolve())
+  const operationTailRef = useRef<Promise<void>>(Promise.resolve())
+  const mountedRef = useRef(false)
+  const generationRef = useRef(0)
   const pendingMutationsRef = useRef(0)
   const [snapshot, setSnapshot] = useState<LoadedState | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<Error | null>(null)
+
+  const isActive = useCallback(
+    (generation: number) => mountedRef.current && generationRef.current === generation,
+    [],
+  )
 
   const getRepository = useCallback(() => {
     if (repositoryRef.current === undefined) {
@@ -50,57 +57,108 @@ export function StudyProvider({ children, repository }: StudyProviderProps) {
     return repositoryRef.current
   }, [])
 
-  const commit = useCallback((next: LoadedState) => {
-    snapshotRef.current = next
-    setSnapshot(next)
-    setLoaded(true)
-  }, [])
+  const commit = useCallback(
+    (next: LoadedState, generation: number) => {
+      if (!isActive(generation)) {
+        return
+      }
+      snapshotRef.current = next
+      setSnapshot(next)
+      setLoaded(true)
+    },
+    [isActive],
+  )
 
-  const reload = useCallback(async () => {
-    await mutationTailRef.current
-    setError(null)
-    try {
-      commit(await getRepository().load())
-    } catch (reason) {
-      setError(asError(reason))
-      setLoaded(snapshotRef.current !== null)
-    }
-  }, [commit, getRepository])
+  const enqueueOperation = useCallback(
+    <T,>(operation: (generation: number) => Promise<T>): Promise<T> => {
+      const generation = generationRef.current
+      const callerPromise = operationTailRef.current.then(() => operation(generation))
+
+      // Callers receive the real outcome, while the internal tail always heals so
+      // one rejected cloud request cannot poison every later operation.
+      operationTailRef.current = callerPromise.then(
+        () => undefined,
+        () => undefined,
+      )
+      return callerPromise
+    },
+    [],
+  )
+
+  const reload = useCallback(
+    () =>
+      enqueueOperation(async (generation) => {
+        if (isActive(generation)) {
+          setError(null)
+        }
+        try {
+          const next = await getRepository().load()
+          commit(next, generation)
+        } catch (reason) {
+          const nextError = asError(reason)
+          if (isActive(generation)) {
+            setError(nextError)
+            setLoaded(snapshotRef.current !== null)
+          }
+          throw nextError
+        }
+      }),
+    [commit, enqueueOperation, getRepository, isActive],
+  )
 
   useEffect(() => {
-    void reload()
+    mountedRef.current = true
+    generationRef.current += 1
+    void reload().catch(() => undefined)
+
+    return () => {
+      mountedRef.current = false
+      generationRef.current += 1
+    }
   }, [reload])
 
   const enqueueMutation = useCallback(
     (operation: (repo: StudyRepository, current: LoadedState) => Promise<LoadedState>) => {
       pendingMutationsRef.current += 1
-      setSaving(true)
+      if (mountedRef.current) {
+        setSaving(true)
+      }
 
-      const run = mutationTailRef.current.then(async () => {
-        const current = snapshotRef.current
-        if (current === null) {
-          setError(new Error('云端学习进度尚未加载，请重新加载后再试。'))
-          return
-        }
-
-        setError(null)
+      return enqueueOperation(async (generation) => {
         try {
-          commit(await operation(getRepository(), current))
-        } catch (reason) {
-          setError(asError(reason))
+          const current = snapshotRef.current
+          if (current === null) {
+            const notLoadedError = new Error(
+              '云端学习进度尚未加载，请重新加载后再试。',
+            )
+            if (isActive(generation)) {
+              setError(notLoadedError)
+            }
+            throw notLoadedError
+          }
+
+          if (isActive(generation)) {
+            setError(null)
+          }
+          try {
+            const next = await operation(getRepository(), current)
+            commit(next, generation)
+          } catch (reason) {
+            const nextError = asError(reason)
+            if (isActive(generation)) {
+              setError(nextError)
+            }
+            throw nextError
+          }
+        } finally {
+          pendingMutationsRef.current -= 1
+          if (isActive(generation) && pendingMutationsRef.current === 0) {
+            setSaving(false)
+          }
         }
       })
-
-      mutationTailRef.current = run.finally(() => {
-        pendingMutationsRef.current -= 1
-        if (pendingMutationsRef.current === 0) {
-          setSaving(false)
-        }
-      })
-
-      return mutationTailRef.current
     },
-    [commit, getRepository],
+    [commit, enqueueOperation, getRepository, isActive],
   )
 
   const update = useCallback(
