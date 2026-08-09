@@ -1,4 +1,9 @@
+import io
+import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -141,6 +146,127 @@ B、其他选项
 
         self.assertEqual([question["number"] for question in questions], [1, 1, 1])
         self.assertEqual(len(questions), 3)
+
+    def test_accepts_real_section_heading_with_counts_on_same_line(self):
+        text = """一、单选题 （本大题共 100道小题，每题 0.50分，共 50.00分。）
+1、实时市场出清周期是（）。
+A、15 分钟
+B、30 分钟
+【参考答案】A
+"""
+
+        self.assertEqual(parse_questions(text)[0]["id"], "paper-1-single-1")
+
+
+class GenerateQuestionsTests(unittest.TestCase):
+    @staticmethod
+    def _questions_for_paper(_text, paper):
+        type_counts = {"single": 100, "multiple": 30, "judgment": 40}
+        questions = []
+        for question_type, count in type_counts.items():
+            for number in range(1, count + 1):
+                answer = ["A", "B"] if question_type == "multiple" else ["A"]
+                questions.append(
+                    {
+                        "id": f"paper-{paper}-{question_type}-{number}",
+                        "paper": paper,
+                        "type": question_type,
+                        "number": number,
+                        "stem": "题干",
+                        "options": [
+                            {"key": "A", "text": "甲"},
+                            {"key": "B", "text": "乙"},
+                        ],
+                        "answer": answer,
+                    }
+                )
+        return questions
+
+    def test_main_sorts_papers_validates_and_writes_bank_and_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            input_dir = root / "pdfs"
+            input_dir.mkdir()
+            for paper in [10, 2, 1, 5, 4, 3, 9, 8, 7, 6]:
+                (input_dir / f"样卷第{paper}套.pdf").touch()
+            output = root / "nested" / "questions.json"
+            report = root / "reports" / "import.json"
+            seen = []
+
+            def fake_extract(path):
+                seen.append(Path(path).name)
+                return "extracted"
+
+            with (
+                patch.object(extractor, "extract_pdf", side_effect=fake_extract),
+                patch.object(
+                    extractor,
+                    "parse_questions",
+                    side_effect=self._questions_for_paper,
+                ),
+            ):
+                result = extractor.main(
+                    [
+                        "--input",
+                        str(input_dir),
+                        "--output",
+                        str(output),
+                        "--report",
+                        str(report),
+                    ]
+                )
+
+            self.assertEqual(result, 0)
+            self.assertEqual(
+                seen,
+                [f"样卷第{paper}套.pdf" for paper in range(1, 11)],
+            )
+            self.assertEqual(len(json.loads(output.read_text(encoding="utf-8"))), 1700)
+            self.assertEqual(
+                json.loads(report.read_text(encoding="utf-8")),
+                {
+                    "paperCount": 10,
+                    "questionCount": 1700,
+                    "perPaper": {
+                        str(paper): {
+                            "single": 100,
+                            "multiple": 30,
+                            "judgment": 40,
+                        }
+                        for paper in range(1, 11)
+                    },
+                    "warnings": [],
+                },
+            )
+
+    def test_main_returns_one_without_writing_an_invalid_bank(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            input_dir = root / "pdfs"
+            input_dir.mkdir()
+            (input_dir / "样卷第1套.pdf").touch()
+            output = root / "questions.json"
+            report = root / "report.json"
+
+            with redirect_stdout(io.StringIO()):
+                with (
+                    patch.object(extractor, "extract_pdf", return_value="extracted"),
+                    patch.object(extractor, "parse_questions", return_value=[]),
+                ):
+                    result = extractor.main(
+                        [
+                            "--input",
+                            str(input_dir),
+                            "--output",
+                            str(output),
+                            "--report",
+                            str(report),
+                        ]
+                    )
+
+            self.assertEqual(result, 1)
+            self.assertFalse(output.exists())
+            self.assertFalse(report.exists())
 
 
 if __name__ == "__main__":

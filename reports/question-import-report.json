@@ -1,0 +1,57 @@
+{
+  "paperCount": 10,
+  "questionCount": 1700,
+  "perPaper": {
+    "1": {
+      "single": 100,
+      "multiple": 30,
+      "judgment": 40
+    },
+    "2": {
+      "single": 100,
+      "multiple": 30,
+      "judgment": 40
+    },
+    "3": {
+      "single": 100,
+      "multiple": 30,
+      "judgment": 40
+    },
+    "4": {
+      "single": 100,
+      "multiple": 30,
+      "judgment": 40
+    },
+    "5": {
+      "single": 100,
+      "multiple": 30,
+      "judgment": 40
+    },
+    "6": {
+      "single": 100,
+      "multiple": 30,
+      "judgment": 40
+    },
+    "7": {
+      "single": 100,
+      "multiple": 30,
+      "judgment": 40
+    },
+    "8": {
+      "single": 100,
+      "multiple": 30,
+      "judgment": 40
+    },
+    "9": {
+      "single": 100,
+      "multiple": 30,
+      "judgment": 40
+    },
+    "10": {
+      "single": 100,
+      "multiple": 30,
+      "judgment": 40
+    }
+  },
+  "warnings": []
+}
