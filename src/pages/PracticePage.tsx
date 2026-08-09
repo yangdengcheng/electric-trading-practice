@@ -1,0 +1,280 @@
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import ProgressBar from '../components/ProgressBar'
+import QuestionCard, { type QuestionResult } from '../components/QuestionCard'
+import ErrorView from '../components/ErrorView'
+import LoadingView from '../components/LoadingView'
+import { getPaperQuestions, loadQuestionBank } from '../data/questionBank'
+import { isCorrect } from '../domain/grading'
+import type { Question } from '../domain/types'
+import { recordAttempt } from '../domain/wrongAnswers'
+import { useStudy } from '../state/StudyProvider'
+
+interface SavedLocalResult extends QuestionResult {
+  selected: string[]
+}
+
+export default function PracticePage() {
+  const { paperId } = useParams()
+  const paper = parsePaperId(paperId)
+
+  if (paper === null) {
+    return <InvalidPaperView />
+  }
+
+  return <PaperPractice key={paper} paper={paper} />
+}
+
+function PaperPractice({ paper }: { paper: number }) {
+  const navigate = useNavigate()
+  const { loaded, error, state, reload, update } = useStudy()
+  const [questions, setQuestions] = useState<Question[] | null>(null)
+  const [questionError, setQuestionError] = useState<Error | null>(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  const [visibleIndex, setVisibleIndex] = useState<number | null>(null)
+  const [draftAnswers, setDraftAnswers] = useState<Record<string, string[]>>({})
+  const [localResults, setLocalResults] = useState<Record<string, SavedLocalResult>>({})
+  const [submitting, setSubmitting] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    setQuestions(null)
+    setQuestionError(null)
+
+    void loadQuestionBank()
+      .then((bank) => {
+        if (!active) {
+          return
+        }
+        const paperQuestions = getPaperQuestions(bank, paper)
+        if (paperQuestions.length === 0) {
+          throw new Error(`第 ${paper} 套暂时没有可练习的题目。`)
+        }
+        setQuestions(paperQuestions)
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setQuestionError(asError(reason))
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [loadAttempt, paper])
+
+  useEffect(() => {
+    if (visibleIndex !== null || !loaded || state === null || questions === null) {
+      return
+    }
+    const cursor = state.practiceByPaper[String(paper)]
+    const resumeIndex = cursor?.paper === paper ? cursor.currentQuestionIndex : 0
+    setVisibleIndex(Math.min(questions.length, Math.max(0, resumeIndex)))
+  }, [loaded, paper, questions, state, visibleIndex])
+
+  const retryQuestionBank = () => setLoadAttempt((attempt) => attempt + 1)
+
+  if (!loaded) {
+    return error ? <ErrorView error={error} onRetry={reload} /> : <LoadingView />
+  }
+  if (state === null) {
+    return <ErrorView error={new Error('云端学习进度为空，请重新加载。')} onRetry={reload} />
+  }
+  if (questionError !== null) {
+    return (
+      <section className="state-view error-view" role="alert">
+        <div>
+          <h2>题库加载失败</h2>
+          <p>{questionError.message}</p>
+        </div>
+        <button className="button button--secondary" type="button" onClick={retryQuestionBank}>
+          重新加载题库
+        </button>
+      </section>
+    )
+  }
+  if (questions === null || visibleIndex === null) {
+    return <LoadingView message="正在加载第本套题目…" />
+  }
+
+  const paperHeader = (
+    <header className="practice-header">
+      <div>
+        <p>即时反馈练习</p>
+        <h1>第 {paper} 套</h1>
+      </div>
+      <label className="paper-switcher">
+        <span>切换套卷</span>
+        <select
+          aria-label="切换套卷"
+          value={paper}
+          onChange={(event) => navigate(`/practice/${event.target.value}`)}
+        >
+          {Array.from({ length: 10 }, (_, index) => index + 1).map((value) => (
+            <option key={value} value={value}>第 {value} 套</option>
+          ))}
+        </select>
+      </label>
+    </header>
+  )
+
+  if (visibleIndex >= questions.length) {
+    return (
+      <div className="practice-page">
+        {paperHeader}
+        <section className="practice-complete">
+          <p>已完成 {questions.length} 题</p>
+          <h2>本套练习已完成</h2>
+          <p>所有答案已保存到云端，可以返回首页或切换另一套继续练习。</p>
+          <div className="practice-actions">
+            <button
+              className="button button--secondary"
+              type="button"
+              onClick={() => setVisibleIndex(questions.length - 1)}
+            >
+              查看上一题
+            </button>
+            <Link className="button button--primary" to="/">返回首页</Link>
+          </div>
+        </section>
+      </div>
+    )
+  }
+
+  const question = questions[visibleIndex]!
+  const progress = state.questionProgress[question.id]
+  const localResult = localResults[question.id]
+  const selected = localResult?.selected ?? progress?.lastAnswer ?? draftAnswers[question.id] ?? []
+  const result = localResult ?? (progress === undefined ? undefined : { correct: progress.lastCorrect })
+  const locked = progress !== undefined || localResult !== undefined || submitting
+  const nextIndex = Math.min(visibleIndex + 1, questions.length)
+
+  const submitAnswer = async () => {
+    if (selected.length === 0 || locked) {
+      return
+    }
+
+    const submittedAnswer = [...selected]
+    const correct = isCorrect(submittedAnswer, question.answer)
+    const now = new Date().toISOString()
+    const questionIds = questions.map(({ id }) => id)
+    setSubmitting(true)
+    setSaveError(null)
+
+    try {
+      await update((current) => ({
+        ...current,
+        practiceByPaper: {
+          ...current.practiceByPaper,
+          [String(paper)]: {
+            paper,
+            questionIds,
+            currentQuestionIndex: nextIndex,
+            updatedAt: now,
+          },
+        },
+        questionProgress: {
+          ...current.questionProgress,
+          [question.id]: recordAttempt(
+            current.questionProgress[question.id],
+            submittedAnswer,
+            correct,
+            'practice',
+            now,
+          ),
+        },
+        updatedAt: now,
+      }))
+      setLocalResults((results) => ({
+        ...results,
+        [question.id]: { correct, selected: submittedAnswer },
+      }))
+    } catch {
+      setSaveError('本题保存失败，请检查网络后重试。')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div className="practice-page">
+      {paperHeader}
+      <ProgressBar current={visibleIndex + 1} total={questions.length} />
+      <QuestionCard
+        question={question}
+        selected={selected}
+        locked={locked}
+        onChange={(answer) => {
+          setSaveError(null)
+          setDraftAnswers((answers) => ({ ...answers, [question.id]: answer }))
+        }}
+        result={result}
+      />
+
+      {saveError !== null ? (
+        <p className="practice-save-error" role="alert">{saveError}</p>
+      ) : null}
+
+      <div className="practice-actions">
+        <button
+          className="button button--secondary"
+          type="button"
+          disabled={visibleIndex === 0 || submitting}
+          onClick={() => {
+            setSaveError(null)
+            setVisibleIndex((index) => Math.max(0, (index ?? 1) - 1))
+          }}
+        >
+          上一题
+        </button>
+
+        {result !== undefined ? (
+          <button
+            className="button button--primary"
+            type="button"
+            onClick={() => {
+              setSaveError(null)
+              setVisibleIndex(nextIndex)
+            }}
+          >
+            {nextIndex === questions.length ? '完成本套' : '下一题'}
+          </button>
+        ) : (
+          <button
+            className="button button--primary"
+            type="button"
+            disabled={selected.length === 0 || submitting}
+            onClick={() => void submitAnswer()}
+          >
+            {submitting ? '正在保存…' : saveError === null ? '确认答案' : '重新保存'}
+          </button>
+        )}
+      </div>
+
+      <Link className="practice-home-link" to="/">返回首页</Link>
+    </div>
+  )
+}
+
+function InvalidPaperView() {
+  return (
+    <section className="placeholder-page">
+      <p>套卷范围为 1–10</p>
+      <h2>套卷不存在</h2>
+      <p>请返回首页，或从练习页选择第 1 至第 10 套。</p>
+      <Link className="button button--secondary" to="/">返回首页</Link>
+    </section>
+  )
+}
+
+function parsePaperId(paperId: string | undefined): number | null {
+  if (paperId === undefined || !/^(?:[1-9]|10)$/.test(paperId)) {
+    return null
+  }
+  return Number(paperId)
+}
+
+function asError(reason: unknown): Error {
+  return reason instanceof Error ? reason : new Error(String(reason))
+}

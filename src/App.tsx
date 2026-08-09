@@ -2,6 +2,7 @@ import { Link, Route, Routes } from 'react-router-dom'
 import AppShell from './components/AppShell'
 import type { StudyRepository } from './data/studyRepository'
 import HomePage from './pages/HomePage'
+import PracticePage from './pages/PracticePage'
 import { StudyProvider } from './state/StudyProvider'
 
 interface AppProps {
@@ -9,7 +10,6 @@ interface AppProps {
 }
 
 const placeholders = {
-  practice: '套卷练习',
   exam: '模拟考试',
   examResult: '考试结果',
   wrongAnswers: '错题本',
@@ -22,7 +22,8 @@ export default function App({ repository }: AppProps) {
       <AppShell>
         <Routes>
           <Route path="/" element={<HomePage />} />
-          <Route path="/practice/:paperId" element={<PlaceholderPage title={placeholders.practice} />} />
+          <Route path="/practice" element={<PracticePage />} />
+          <Route path="/practice/:paperId" element={<PracticePage />} />
           <Route path="/exam" element={<PlaceholderPage title={placeholders.exam} />} />
           <Route path="/exam/:paperId" element={<PlaceholderPage title={placeholders.exam} />} />
           <Route

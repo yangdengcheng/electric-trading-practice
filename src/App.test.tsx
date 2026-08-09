@@ -53,6 +53,16 @@ test('shows a Chinese not-found page with a way home', () => {
   expect(screen.getByRole('link', { name: '返回首页' })).toHaveAttribute('href', '/')
 })
 
+test('routes practice URLs to the real paper-practice page', () => {
+  render(
+    <MemoryRouter initialEntries={['/practice/11']}>
+      <App repository={createRepository()} />
+    </MemoryRouter>,
+  )
+
+  expect(screen.getByRole('heading', { name: '套卷不存在' })).toBeInTheDocument()
+})
+
 test('turns missing production configuration into a recovery view', async () => {
   render(
     <MemoryRouter>
