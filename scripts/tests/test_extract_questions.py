@@ -99,6 +99,43 @@ class ParseQuestionsTests(unittest.TestCase):
 
         self.assertEqual(questions[0]["options"][0]["text"], "负荷预测更新")
 
+    def test_numeric_continuation_does_not_replace_active_question(self):
+        text = """一、单选题
+1、现货市场价格单位是什么？
+A、价格上限为
+1.0 元/千瓦时
+B、其他单位
+【参考答案】A
+"""
+
+        questions = parse_questions(text)
+
+        self.assertEqual(questions[0]["stem"], "现货市场价格单位是什么？")
+        self.assertEqual(
+            questions[0]["options"][0],
+            {"key": "A", "text": "价格上限为1.0 元/千瓦时"},
+        )
+
+    def test_page_noise_is_not_appended_to_wrapped_content(self):
+        text = """一、单选题
+1、跨页题干前半
+第 2 页
+题干后半
+A、跨页选项前半
+第 3 页
+选项后半
+B、其他选项
+【参考答案】A
+"""
+
+        question = parse_questions(text)[0]
+
+        self.assertEqual(question["stem"], "跨页题干前半题干后半")
+        self.assertEqual(
+            question["options"][0],
+            {"key": "A", "text": "跨页选项前半选项后半"},
+        )
+
     def test_ignores_headers_and_noise_lines(self):
         questions = parse_questions(FIXTURE_TEXT)
 

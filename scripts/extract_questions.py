@@ -6,6 +6,7 @@ TYPE_HEADINGS = {"一、单选题": "single", "二、多选题": "multiple", "�
 QUESTION_RE = re.compile(r"^(\d+)[、.]\s*(.*)$")
 OPTION_RE = re.compile(r"^([A-F])[、.]\s*(.*)$")
 ANSWER_RE = re.compile(r"【参考答案】\s*([A-F]+)")
+PAGE_NOISE_RE = re.compile(r"^第\s*\d+\s*页$")
 
 
 def extract_pdf(path: str | Path) -> str:
@@ -30,6 +31,9 @@ def parse_questions(text: str, paper: int = 1) -> list[dict]:
         if not line:
             continue
 
+        if PAGE_NOISE_RE.match(line):
+            continue
+
         if line in TYPE_HEADINGS:
             active_type = TYPE_HEADINGS[line]
             active_question = None
@@ -37,7 +41,7 @@ def parse_questions(text: str, paper: int = 1) -> list[dict]:
             continue
 
         question_match = QUESTION_RE.match(line)
-        if active_type and question_match:
+        if active_type and active_question is None and question_match:
             active_question = {
                 "paper": paper,
                 "type": active_type,
