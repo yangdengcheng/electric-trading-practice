@@ -1,0 +1,195 @@
+import { describe, expect, test } from 'vitest'
+import type {
+  ExamDraft,
+  ExamResult,
+  PracticeCursor,
+  QuestionProgress,
+  StudyState,
+} from './types'
+import {
+  IncompatibleStudyStateError,
+  createEmptyState,
+  mergeStudyStates,
+} from './state'
+
+const early = '2026-08-09T00:00:00.000Z'
+const middle = '2026-08-09T01:00:00.000Z'
+const late = '2026-08-09T02:00:00.000Z'
+
+describe('createEmptyState', () => {
+  test('creates a versioned empty state at the supplied time', () => {
+    expect(createEmptyState(middle)).toEqual({
+      schemaVersion: 1,
+      practiceByPaper: {},
+      questionProgress: {},
+      examDrafts: {},
+      examHistory: [],
+      updatedAt: middle,
+    })
+  })
+})
+
+describe('mergeStudyStates', () => {
+  test('selects the newest independently keyed values and top-level timestamp', () => {
+    const local = state({
+      updatedAt: middle,
+      practiceByPaper: {
+        shared: cursor(1, early),
+        local: cursor(2, middle),
+      },
+      questionProgress: {
+        shared: progress(late, ['A'], ['B']),
+        local: progress(early, ['C'], null),
+      },
+      examDrafts: {
+        shared: draft('shared', early, ['A']),
+      },
+    })
+    const remote = state({
+      updatedAt: late,
+      practiceByPaper: {
+        shared: cursor(1, late),
+        remote: cursor(3, early),
+      },
+      questionProgress: {
+        shared: progress(middle, ['D'], ['C']),
+        remote: progress(late, ['B'], null),
+      },
+      examDrafts: {
+        shared: draft('shared', late, ['B']),
+        remote: draft('remote', middle, ['C']),
+      },
+    })
+
+    const merged = mergeStudyStates(local, remote)
+
+    expect(merged.updatedAt).toBe(late)
+    expect(merged.practiceByPaper.shared?.updatedAt).toBe(late)
+    expect(Object.keys(merged.practiceByPaper).sort()).toEqual(['local', 'remote', 'shared'])
+    expect(merged.questionProgress.shared?.lastAnswer).toEqual(['A'])
+    expect(Object.keys(merged.questionProgress).sort()).toEqual(['local', 'remote', 'shared'])
+    expect(merged.examDrafts.shared?.answers.q1).toEqual(['B'])
+    expect(Object.keys(merged.examDrafts).sort()).toEqual(['remote', 'shared'])
+  })
+
+  test('unions exam history, keeps the newest duplicate, and sorts newest first', () => {
+    const local = state({
+      examHistory: [result('duplicate', early, 20), result('local', middle, 30)],
+    })
+    const remote = state({
+      examHistory: [result('duplicate', late, 90), result('remote', early, 40)],
+    })
+
+    const merged = mergeStudyStates(local, remote)
+
+    expect(merged.examHistory.map(({ id }) => id)).toEqual(['duplicate', 'local', 'remote'])
+    expect(merged.examHistory[0]?.percentage).toBe(90)
+  })
+
+  test('does not mutate inputs or share nested mutable collections', () => {
+    const local = state({
+      practiceByPaper: { local: cursor(1, late) },
+      questionProgress: { local: progress(late, ['A'], ['B']) },
+      examDrafts: { local: draft('local', late, ['C']) },
+      examHistory: [result('local', late, 80)],
+    })
+    const remote = state()
+    const localSnapshot = structuredClone(local)
+    const remoteSnapshot = structuredClone(remote)
+
+    const merged = mergeStudyStates(local, remote)
+
+    expect(local).toEqual(localSnapshot)
+    expect(remote).toEqual(remoteSnapshot)
+    expect(merged.practiceByPaper).not.toBe(local.practiceByPaper)
+    expect(merged.practiceByPaper.local?.questionIds).not.toBe(
+      local.practiceByPaper.local?.questionIds,
+    )
+    expect(merged.questionProgress.local?.lastAnswer).not.toBe(
+      local.questionProgress.local?.lastAnswer,
+    )
+    expect(merged.questionProgress.local?.lastWrongAnswer).not.toBe(
+      local.questionProgress.local?.lastWrongAnswer,
+    )
+    expect(merged.examDrafts.local?.answers).not.toBe(local.examDrafts.local?.answers)
+    expect(merged.examDrafts.local?.answers.q1).not.toBe(local.examDrafts.local?.answers.q1)
+    expect(merged.examHistory).not.toBe(local.examHistory)
+    expect(merged.examHistory[0]?.perType).not.toBe(local.examHistory[0]?.perType)
+    expect(merged.examHistory[0]?.wrongQuestionIds).not.toBe(
+      local.examHistory[0]?.wrongQuestionIds,
+    )
+  })
+
+  test('rejects incompatible schema versions with a specific error', () => {
+    const incompatible = { ...state(), schemaVersion: 2 } as unknown as StudyState
+
+    expect(() => mergeStudyStates(state(), incompatible)).toThrowError(
+      IncompatibleStudyStateError,
+    )
+    expect(() => mergeStudyStates(state(), incompatible)).toThrow(
+      'Cannot merge study state schema versions 1 and 2',
+    )
+  })
+})
+
+function state(overrides: Partial<StudyState> = {}): StudyState {
+  return {
+    schemaVersion: 1,
+    practiceByPaper: {},
+    questionProgress: {},
+    examDrafts: {},
+    examHistory: [],
+    updatedAt: early,
+    ...overrides,
+  }
+}
+
+function cursor(paper: number, updatedAt: string): PracticeCursor {
+  return { paper, questionIds: [`paper-${paper}-q1`], currentQuestionIndex: 0, updatedAt }
+}
+
+function progress(
+  updatedAt: string,
+  lastAnswer: string[],
+  lastWrongAnswer: string[] | null,
+): QuestionProgress {
+  return {
+    attempts: 1,
+    correctAttempts: 0,
+    lastAnswer,
+    lastWrongAnswer,
+    lastCorrect: false,
+    isWrong: true,
+    correctStreak: 0,
+    updatedAt,
+  }
+}
+
+function draft(id: string, updatedAt: string, answer: string[]): ExamDraft {
+  return {
+    id,
+    paper: 1,
+    questionIds: ['q1'],
+    answers: { q1: answer },
+    startedAt: early,
+    updatedAt,
+  }
+}
+
+function result(id: string, submittedAt: string, percentage: number): ExamResult {
+  return {
+    id,
+    paper: 1,
+    total: 1,
+    answered: 1,
+    correct: percentage === 100 ? 1 : 0,
+    percentage,
+    perType: {
+      single: { total: 1, answered: 1, correct: 0, percentage },
+      multiple: { total: 0, answered: 0, correct: 0, percentage: 0 },
+      judgment: { total: 0, answered: 0, correct: 0, percentage: 0 },
+    },
+    wrongQuestionIds: ['q1'],
+    submittedAt,
+  }
+}
